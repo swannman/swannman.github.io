@@ -2428,14 +2428,28 @@
     { id: 'equal-energy', label: 'Equal-energy white',
       description: 'Flat spectrum (CIE illuminant E); a neutral reference.',
       spd: () => 1 },
+    // Primaries for picture scenes: daylight reflected by surfaces, cut into three broad bands with
+    // smooth cross-overs at 495 and 589 nm (chosen so the three just contain the sRGB gamut). The bands add up to D65 exactly, so a white pixel is
+    // daylight and any sRGB colour is a non-negative mixture. Not offered in the spectrum picker.
+    { id: 'scene-blue', label: 'Daylit surface, short band', hidden: true,
+      description: 'D65 below 495 nm (smooth edge): the blue primary of picture scenes.',
+      spd: (nm) => d65(nm) * bandShort(nm) },
+    { id: 'scene-green', label: 'Daylit surface, middle band', hidden: true,
+      description: 'D65 between 495 and 589 nm (smooth edges): the green primary of picture scenes.',
+      spd: (nm) => d65(nm) * (1 - bandShort(nm) - bandLong(nm)) },
+    { id: 'scene-red', label: 'Daylit surface, long band', hidden: true,
+      description: 'D65 above 589 nm (smooth edge): the red primary of picture scenes.',
+      spd: (nm) => d65(nm) * bandLong(nm) },
   ];
+  function bandShort(nm) { return nm <= 487 ? 1 : nm >= 503 ? 0 : Math.pow(Math.cos(0.5 * Math.PI * (nm - 487) / 16), 2); }
+  function bandLong(nm) { return nm <= 584 ? 0 : nm >= 594 ? 1 : Math.pow(Math.sin(0.5 * Math.PI * (nm - 584) / 10), 2); }
 
   // Publish with spd normalised to a peak of 1 on the 1-nm grid, and 0 outside 380..780 nm.
   const SPECTRA = RAW_SPECTRA.map((s) => {
     let peak = 0;
     for (let i = 0; i < COUNT; i++) peak = Math.max(peak, s.spd(MIN_NM + i * STEP_NM));
     const raw = s.spd;
-    return { id: s.id, label: s.label, description: s.description,
+    return { id: s.id, label: s.label, description: s.description, hidden: !!s.hidden,
              spd: (nm) => (nm >= MIN_NM && nm <= MAX_NM ? Math.max(0, raw(nm)) / peak : 0) };
   });
   const SPECTRUM_BY_ID = new Map(SPECTRA.map((s) => [s.id, s]));
@@ -2488,6 +2502,112 @@
   const E = (spectrum, shape, xDeg, yDeg, sizeArcmin, size2Arcmin, angleDeg, weight) =>
     ({ spectrum, shape, xDeg, yDeg, sizeArcmin: sizeArcmin || 0, size2Arcmin: size2Arcmin || 0, angleDeg: angleDeg || 0, weight });
   const dot = (spectrum, x, y, size, weight) => E(spectrum, size > 0 ? 'disk' : 'point', x, y, size, 0, 0, weight);
+
+  // ------------------------------------------------------------ picture: farmhouse across a field
+  // An original drawing in true perspective: 1000 x 1000 units = 12 deg x 12 deg, eye 1.5 m above
+  // the ground, horizon at y = 510, everything placed by its real size and distance. Layers run
+  // far -> near; each draw(ctx) paints only its own depth range on a transparent square.
+  const FARM = (() => {
+    const U = (1000 / 12) * (180 / Math.PI);           // units per radian
+    const X = (xm, d) => 500 + (U * xm) / d;           // xm metres to the right, d metres away
+    const Y = (hm, d) => 510 + (U * (1.5 - hm)) / d;   // hm metres above the ground, d metres away
+    const poly = (c, pts, fill) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))); c.closePath(); c.fillStyle = fill; c.fill(); };
+    const GRASS = ['#4f8f4c', '#478546'], TRACK = '#5b8a48', RUT = '#3f733b', WHITE = '#f8f5ec', SHADE = '#d9cdb8';
+
+    // Ground between distances d1 > d2: mown stripes, the track with two ruts, and the fences beside it.
+    function ground(c, dFar, dNear) {
+      const yTop = Y(0, dFar), yBot = Y(0, dNear);
+      c.fillStyle = GRASS[0]; c.fillRect(0, yTop, 1000, yBot - yTop);
+      const strip = (a, b, fill) => poly(c, [[X(a, dFar), yTop], [X(b, dFar), yTop], [X(b, dNear), yBot], [X(a, dNear), yBot]], fill);
+      for (let k = 0; k < 24; k++) { const a = 2.6 + 5 * k; if (k % 2 === 0) { strip(a, a + 5, GRASS[1]); strip(-a - 5, -a, GRASS[1]); } }
+      strip(-1.5, 1.5, TRACK); strip(-1.05, -0.55, RUT); strip(0.55, 1.05, RUT);
+      // post-and-rail fences 2.4 m either side of the track
+      for (const side of [-1, 1]) {
+        const xm = 2.4 * side;
+        for (const [h, t] of [[1.15, 0.09], [0.65, 0.09]]) poly(c, [[X(xm, dFar), Y(h + t, dFar)], [X(xm, dFar), Y(h, dFar)], [X(xm, dNear), Y(h, dNear)], [X(xm, dNear), Y(h + t, dNear)]], WHITE);
+        for (let d = 14; d < 420; d *= 1.17) {
+          if (d < dNear || d > dFar) continue;
+          const w = (U * 0.13) / d, x = X(xm, d) - w / 2;
+          c.fillStyle = WHITE; c.fillRect(x, Y(1.32, d), w, Y(0, d) - Y(1.32, d));
+          c.fillStyle = SHADE; c.fillRect(x + (side > 0 ? 0 : 0.7 * w), Y(1.32, d), 0.3 * w, Y(0, d) - Y(1.32, d));
+        }
+      }
+    }
+    function cloud(c, cx, cy, w) {
+      c.fillStyle = '#fbfaf5';
+      c.beginPath();
+      for (const [dx, r] of [[-0.36, 0.14], [-0.17, 0.2], [0.05, 0.26], [0.27, 0.19], [0.42, 0.12]]) { c.moveTo(cx + dx * w + r * w, cy); c.arc(cx + dx * w, cy, r * w, 0, 2 * Math.PI); }
+      c.fill();
+      c.fillRect(cx - 0.5 * w, cy, w, 0.07 * w);
+    }
+    function tree(c, xm, h, d) {
+      const x = X(xm, d), top = Y(h, d), base = Y(0, d), rw = (U * h * 0.22) / d;
+      c.fillStyle = '#4b3a2a'; c.fillRect(x - rw * 0.09, Y(h * 0.45, d), rw * 0.18, base - Y(h * 0.45, d));
+      c.fillStyle = '#6aa85a'; c.beginPath(); c.ellipse(x, top + (base - top) * 0.4, rw, (base - top) * 0.42, 0, 0, 2 * Math.PI); c.fill();
+      c.fillStyle = '#7fbb6c'; c.beginPath(); c.ellipse(x - rw * 0.25, top + (base - top) * 0.33, rw * 0.5, (base - top) * 0.24, 0, 0, 2 * Math.PI); c.fill();
+    }
+    function farmhouse(c) {
+      const D = 250, P = (xm, hm) => [X(xm, D), Y(hm, D)], RED = '#d5222a', DARK = '#3b2f2b', WALL = '#f6f2e8';
+      // low annex, long wing with dormers, gabled barn front
+      poly(c, [P(-11.5, 0), P(-11.5, 2.6), P(-7, 2.6), P(-7, 0)], WALL);
+      poly(c, [P(-12, 2.6), P(-7, 4.1), P(-7, 2.6)], RED);
+      poly(c, [P(0, 0), P(0, 3.6), P(9, 3.6), P(9, 0)], WALL);
+      poly(c, [P(-0.6, 3.6), P(0.9, 7.2), P(8.3, 7.2), P(9.5, 3.6)], RED);
+      for (const xm of [2.6, 6.2]) {
+        poly(c, [P(xm - 0.9, 3.9), P(xm - 0.9, 5.0), P(xm + 0.9, 5.0), P(xm + 0.9, 3.9)], WALL);
+        poly(c, [P(xm - 1.2, 5.0), P(xm, 6.1), P(xm + 1.2, 5.0)], RED);
+        poly(c, [P(xm - 0.35, 4.1), P(xm - 0.35, 4.8), P(xm + 0.35, 4.8), P(xm + 0.35, 4.1)], DARK);
+      }
+      for (const xm of [1.4, 3.3, 5.2, 7.4]) poly(c, [P(xm - 0.4, 1.1), P(xm - 0.4, 2.5), P(xm + 0.4, 2.5), P(xm + 0.4, 1.1)], DARK);
+      poly(c, [P(-7, 0), P(-7, 4.2), P(-3.5, 8.6), P(0, 4.2), P(0, 0)], WALL);
+      poly(c, [P(-7.6, 3.9), P(-3.5, 9.1), P(0.6, 3.9), P(0.1, 3.75), P(-3.5, 8.3), P(-7.1, 3.75)], RED);
+      poly(c, [P(-4.9, 0), P(-4.9, 3.0), P(-2.1, 3.0), P(-2.1, 0)], DARK);
+      c.strokeStyle = WALL; c.lineWidth = (U * 0.16) / D;
+      c.beginPath(); c.moveTo(...P(-4.9, 0)); c.lineTo(...P(-2.1, 3.0)); c.moveTo(...P(-2.1, 0)); c.lineTo(...P(-4.9, 3.0)); c.stroke();
+      poly(c, [P(-4.1, 4.6), P(-4.1, 5.9), P(-2.9, 5.9), P(-2.9, 4.6)], DARK);
+      // cupolas with spires on the ridges
+      for (const [xm, hm] of [[-3.5, 8.9], [4.6, 7.2]]) {
+        poly(c, [P(xm - 0.7, hm - 0.3), P(xm - 0.7, hm + 1.2), P(xm + 0.7, hm + 1.2), P(xm + 0.7, hm - 0.3)], WALL);
+        poly(c, [P(xm - 0.35, hm + 0.2), P(xm - 0.35, hm + 0.9), P(xm + 0.35, hm + 0.9), P(xm + 0.35, hm + 0.2)], DARK);
+        poly(c, [P(xm - 1.0, hm + 1.2), P(xm, hm + 2.5), P(xm + 1.0, hm + 1.2)], RED);
+        poly(c, [P(xm - 0.05, hm + 2.4), P(xm - 0.05, hm + 3.6), P(xm + 0.05, hm + 3.6), P(xm + 0.05, hm + 2.4)], DARK);
+      }
+    }
+    // Distance of the ground point drawn at height y of the picture (the eye is 1.5 m up).
+    const groundAt = (y, dMin, dMax) => ({ distanceM: Math.min(dMax, Math.max(dMin, (U * 1.5) / Math.max(y - 510, 1e-6))), label: 'Field' });
+    return {
+      widthDeg: 12, heightDeg: 12, focusM: 250,
+      layers: [
+        { id: 'sky', distanceM: Infinity, label: 'Sky', draw(c) {
+          const g = c.createLinearGradient(0, 0, 0, 520);
+          g.addColorStop(0, '#3c62ab'); g.addColorStop(1, '#7dbde9');
+          c.fillStyle = g; c.fillRect(0, 0, 1000, 520);
+          cloud(c, 150, 468, 190); cloud(c, 330, 478, 90); cloud(c, 800, 462, 210); cloud(c, 955, 474, 100);
+        } },
+        { id: 'farm', distanceM: 250, label: 'Farmhouse',
+          at: (x, y) => (y <= Y(0, 250) ? { distanceM: 250, label: 'Farmhouse' } : groundAt(y, 100, 250)), draw(c) {
+          ground(c, 4000, 100);
+          c.fillStyle = '#3f7a3f';
+          for (let i = 0; i < 46; i++) { const xm = -150 + 6.7 * i + 2.3 * Math.sin(i * 1.7); if (Math.abs(xm) > 16) { c.beginPath(); c.arc(X(xm, 300), Y(0.5, 300), (U * (0.8 + 0.5 * Math.sin(i * 2.9))) / 300, 0, 2 * Math.PI); c.fill(); } }
+          for (const side of [-1, 1]) for (const h of [1.1, 0.6]) { c.fillStyle = WHITE; c.fillRect(side > 0 ? X(2.4, 230) : 0, Y(h + 0.1, 230), side > 0 ? 1000 - X(2.4, 230) : X(-2.4, 230), Y(h, 230) - Y(h + 0.1, 230)); }
+          for (const [xm, h] of [[-23.5, 10], [-19.5, 7.5], [-15.5, 9], [14, 8], [18.5, 10.5], [23, 7.5]]) tree(c, xm, h, 250);
+          farmhouse(c);
+        } },
+        { id: 'field', distanceM: 50, label: 'Field', at: (x, y) => groundAt(y, 29, 104), draw(c) { ground(c, 104, 29); } },
+        { id: 'near-field', distanceM: 19, label: 'Field', at: (x, y) => groundAt(y, 13, 30.5), draw(c) { ground(c, 30.5, 13); } },
+        { id: 'gate', distanceM: 1.2, label: 'Gate', draw(c) {
+          // a picket gate you are leaning on, 1.2 m from the eye: only the tops of the slats reach into the
+          // picture. Near enough (0.8 D from the far field) for its focus to differ visibly from the farm's.
+          const D = 1.2, pitch = 0.075, wSlat = 0.045;
+          for (let k = -3; k <= 2; k++) {
+            const a = (k + 0.5) * pitch - wSlat / 2, b = a + wSlat, m = (a + b) / 2;       // a gap, not a slat, in front of the eye
+            poly(c, [[X(a, D), 1001], [X(a, D), Y(1.425, D)], [X(m, D), Y(1.455, D)], [X(b, D), Y(1.425, D)], [X(b, D), 1001]], WHITE);
+            poly(c, [[X(b - 0.008, D), 1001], [X(b - 0.008, D), Y(1.4303, D)], [X(b, D), Y(1.425, D)], [X(b, D), 1001]], SHADE);
+          }
+        } },
+      ],
+    };
+  })();
 
   const SCENE_DEFS = [
     { id: 'point', label: 'Point source',
@@ -2569,6 +2689,15 @@
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
       distanceM: 50, suggest: { lux: 0.15, backgroundCdM2: 1, fovDeg: 3 },
       build: (s) => [dot('led-red', 0, 0, s, 1)] },
+    // A picture scene: no emitters, a layered drawing instead (CONTRACT amendment 15). The distance
+    // slider is where the eye is looking; other depths are out of focus by the difference in dioptres.
+    { id: 'farmhouse', label: 'Farmhouse across a field (3-D picture)',
+      description: 'A daylight view over a picket gate you are leaning on (1.2 m away) and down a fenced track to a farmhouse 250 m away, 12 degrees across. Source distance is where you look: at 250 m the gate is 0.8 dioptre out of focus, at 1.2 m the farmhouse is. Set up for a bright overcast day.',
+      usesSize: false, defaultSizeArcmin: 0, sizeLabel: null, usesSpectrum: false,
+      distanceM: null, focusM: FARM.focusM,
+      suggest: { lux: 60, backgroundCdM2: 1000, fovDeg: 9 },
+      picture: FARM,
+      build: () => [] },
     { id: 'star', label: 'Star (Sirius)',
       description: 'A point source with the spectrum of a hot A-type star. Sirius gives 8e-6 lux; atmospheric twinkling is not modelled. Set up against a clear moonless sky.',
       usesSize: false, defaultSizeArcmin: 0, sizeLabel: null, usesSpectrum: false,
@@ -2592,6 +2721,8 @@
     defaultSizeArcmin: d.defaultSizeArcmin, sizeLabel: d.sizeLabel,
     defaultSpectrumId: d.defaultSpectrumId || null, suggest: d.suggest || null,
     distanceM: d.distanceM > 0 ? d.distanceM : null,   // distance the set-up assumes; null = at infinity
+    focusM: d.focusM > 0 ? d.focusM : null,            // picture scenes: where the eye looks by default
+    picture: d.picture ? { widthDeg: d.picture.widthDeg, heightDeg: d.picture.heightDeg, layers: d.picture.layers.map((l) => ({ id: l.id, distanceM: l.distanceM })) } : null,
   }));
   const SCENE_DEF_BY_ID = new Map(SCENE_DEFS.map((d) => [d.id, d]));
 
@@ -2601,6 +2732,11 @@
     opts = opts || {};
     const def = SCENE_DEF_BY_ID.get(sceneId);
     if (!def) throw new Error('Light: unknown scene "' + sceneId + '"');
+    if (def.picture) {
+      const p = def.picture;
+      return { sceneId, spectrumIds: ['scene-red', 'scene-green', 'scene-blue'], emitters: [], sizeArcmin: 0, extentDeg: 0.5 * Math.max(p.widthDeg, p.heightDeg),
+        image: { widthDeg: p.widthDeg, heightDeg: p.heightDeg, focusM: opts.distanceM > 0 ? opts.distanceM : p.focusM, layers: p.layers } };
+    }
     const userSpectrum = spectrum(opts.spectrumId != null ? opts.spectrumId : (def.defaultSpectrumId || 'led-cool')).id;
     let size = Number(opts.sizeArcmin);
     if (opts.sizeArcmin == null || !isFinite(size)) size = def.defaultSizeArcmin;
@@ -3452,7 +3588,8 @@
  *                           anchorPhaseStep = 4 (rad; 0 = use the plan's anchors as they are),
  *                           maxAnchors = 96, opdUpsample = true, kernelOrder = 8 })
  *   eng.readMono(lambdaNm, gridN, fovDeg, { supersample, kernel: B-spline order, direct: true,
- *                analytic: false, correct: false })                                     (see 1.)
+ *                analytic: false, correct: false, extraD: defocus of another object plane [D,
+ *                + = myopic] })                                                         (see 1., 9.)
  *   eng.resize()            call after changing canvas.width/height (also checked on every tick)
  *   eng.status              last status object (adds anchorsPlanned and lum)
  *   setDisplay              tonemap 'eye' | 'eye-v1' | 'log' | 'linear'; acuity (true); fixation ([0, 0] deg);
@@ -3480,7 +3617,14 @@
  *     issued only when the largest grid cannot reach 1.2x (see _planGrid).  The pitch is refined
  *     towards the screen pitch while that is cheap.  Warnings: field reduced, margin below 1.2x,
  *     blur not held.
- *     The preview keeps the same field when its smaller grid can, else shows the centre only.
+ *     The preview's smaller grid often holds only the centre of that field, but the first frame
+ *     always covers the whole view without a boundary: a picture is drawn on a grid of its own
+ *     over the job's whole field (256² or 512², about 2.5 screen pixels per texel) with the
+ *     preview PSFs box-averaged onto it; an emitter's PSF is continued beyond 0.8 of the usable
+ *     preview radius along each direction as a power law whose level and exponent come from the
+ *     PSF itself there (rings at 1 and 0.7 of that radius, ±0.06 rad of azimuth), blended in over
+ *     the last fifth.  The continuation is a guess: a halo that lies wholly beyond the previewed
+ *     field appears only with the refined image, and the outer glow may settle by up to ~2x.
  *  3. Opd lookup.  A bilinear lookup of a map of pitch p repeats its spectrum around 1/p: the
  *     10.5 um lens-fibre grating in 4.1 um texels threw ghost copies of its halo centred λ/p
  *     (7.7°) off-axis.  The opd is therefore looked up in a band-limited copy at p/2 (see
@@ -3522,7 +3666,54 @@
  *     canvas blocks, max over all canvas pixels; recomputed when the composite, illuminance,
  *     background or veil switch change, delivered with the next status (an extra status event is
  *     sent if nothing else is due).  Exposure and tone map do not affect it.
- *  9. Needs EXT_color_buffer_float, OES_texture_float_linear and EXT_float_blend; setLight/setScene
+ *  9. Picture scenes (amendments 15, 16).  setScene({ spectrumIds, emitters: [], image: { widthDeg,
+ *     heightDeg, focusM, layers: [{ id, distanceM, draw(ctx) }] } }) with a three-spectrum plan
+ *     (the primaries; plan.white gives their XYZ per unit luminance).
+ *     DEPTH.  Consecutive layers whose vergences (1/distanceM) span at most 0.1 D form a depth
+ *     group (at most three groups; the tolerance widens if there would be more).  Each group is
+ *     imaged with its own PSFs: the job computes, for every anchor wavelength, one PSF per
+ *     distinct ΔF = 1/focusM - v_group dioptres (+ = myopic: the group lies beyond the plane the
+ *     eye state was computed for), ΔF being added to the chromatic defocus term of the pupil
+ *     phase (about the same centre), and accumulates one XYZ set per spectrum and plane.
+ *     v_group is the target's own vergence while that lies inside the group's range (ΔF = 0: the
+ *     target-plane PSF) and otherwise the mean vergence of the group's layers weighted by the
+ *     light each shows, approached over the first 0.25 D outside the range; |ΔF| < 0.0125 D counts
+ *     as 0.  What a layer's own depth adds to its group's defocus is a disc blur of the layer
+ *     (radius = mean iris radius [mm] x |v_layer - v_group| [D] = mrad, FFT pillbox, only from
+ *     0.35 texel up) before the group is composited: this part only ever adds (in quadrature
+ *     rather than in dioptres) and is the same for all wavelengths; it is at most half the
+ *     tolerance.  A job with two planes costs about twice the PSF work of an emitter scene.
+ *     COMPOSITE.  Per grid (M x M over the simulated field; redone when the picture, primaries,
+ *     field, grid or a disc blur change, so a zoomed view is re-drawn sharp):
+ *       - each layer is drawn with Canvas 2D (1000 x 1000 units -> the picture's rectangle centred
+ *         on θ = 0), uploaded as sRGB8 + straight alpha and decoded to linear by the sampler; the
+ *         layers of a group are composited far -> near ("over") as premultiplied colour + coverage;
+ *       - linear RGB -> luminance of the three primaries, w = W⁻¹·M(sRGB->XYZ)·rgb (negative
+ *         weights clamped to 0); with fewer than three spectra the luminance goes to spectrum 0;
+ *       - per primary k and XYZ channel, far -> near:
+ *             out = Σ_groups (w_k ⊗ PSF_group,k) · Π_nearer groups (1 - coverage ⊗ PSF_nearer,k / ∫PSF_nearer,k)
+ *         (FFT convolutions, circular on the simulated field: K·(3·groups - 2) + 1 transforms, 4 for
+ *         one group and 13 for two; redone on every display update of the PSFs, four times per
+ *         job), scaled so that the WHOLE picture (not just the part in view) delivers
+ *         display.illuminanceLux: source share per pixel = w·pixel solid angle / (mean luminance
+ *         of the picture x its solid angle), the mean taken from a 256² raster of the full picture.
+ *     Occlusion is thus treated in the image plane: a nearer group dims what is behind it by its
+ *     own blurred coverage.  That is exact where the farther group is uniform over the blur and
+ *     conserves light there (a white layer behind white slats stays uniform to 0.1 %); a real
+ *     eye also sees partly round a defocused near edge (each point of the far plane through the
+ *     part of the pupil the edge leaves free), which sharpens far detail next to the edge and is
+ *     not modelled.
+ *     Light a PSF sends beyond the simulated field is returned as a uniform level in proportion
+ *     to the part of the picture outside the field (each group by its share of the picture's
+ *     mean colour), so a wide uniform white picture reads luminance x admission (x the media's
+ *     colour).  Veil: a uniform term, mean luminance x ∫veil over the picture's rectangle, in the
+ *     picture's mean colour.  Background: background x admission outside the picture; behind it
+ *     only the background's veil from outside the picture.
+ *     readPSF / readMono give the target plane (readPSF = spectrum 0 = the first primary).  When no
+ *     depth group lies in that plane the job does not compute it; the first readPSF then returns
+ *     n = 0 and restarts the job with the target plane included, which it stays for as long as
+ *     readPSF keeps being called (at most one finished job without a call).
+ * 10. Needs EXT_color_buffer_float, OES_texture_float_linear and EXT_float_blend; setLight/setScene
  *     with the object already set are ignored; mediaTransmittance / animated / info are not used.
  */
 (function (root) {
@@ -3835,7 +4026,7 @@ void main() { o = textureLod(uSrc, gl_FragCoord.xy * 2.0 * uInv, 0.0); }`;
   const EMIT_FS = HEAD + `
 uniform sampler2D uPsf; uniform sampler2D uPsfHalf; uniform float uLod;
 uniform vec2 uCanvas; uniform float uPixRad; uniform vec2 uEmit; uniform float uFov; uniform float uHalfTexel;
-uniform vec3 uGain; uniform float uSize; uniform float uFade; uniform float uZw;
+uniform vec3 uGain; uniform float uSize; uniform float uFade; uniform float uZw; uniform float uSkirt;
 out vec4 o;
 // Cubic B-spline reconstruction (non-negative, C2) from 4 bilinear taps; used when magnifying.
 vec3 bspline(sampler2D s, vec2 uv) {
@@ -3848,16 +4039,41 @@ vec3 bspline(sampler2D s, vec2 uv) {
   return (textureLod(s, vec2(h0.x, h0.y), 0.0).rgb * g0.x + textureLod(s, vec2(h1.x, h0.y), 0.0).rgb * g1.x) * g0.y +
          (textureLod(s, vec2(h0.x, h1.y), 0.0).rgb * g0.x + textureLod(s, vec2(h1.x, h1.y), 0.0).rgb * g1.x) * g1.y;
 }
+// Mean of the PSF over ±0.06 rad of azimuth about direction dir, at radius rad [fields].
+vec3 ring(vec2 dir, float rad) {
+  vec3 a = vec3(0.0);
+  for (int i = -2; i <= 2; i++) {
+    float w = 0.03 * float(i), cw = cos(w), sw = sin(w);
+    a += textureLod(uPsfHalf, vec2(cw * dir.x - sw * dir.y, sw * dir.x + cw * dir.y) * rad + 0.5 + uHalfTexel, 0.0).rgb;
+  }
+  return max(a, 0.0) * 0.2;
+}
 void main() {
   vec2 th = (gl_FragCoord.xy - 0.5 * uCanvas) * uPixRad - uEmit;
   vec2 uv = th / uFov + 0.5 + uHalfTexel;
+  // uSkirt > 0 (a preview whose field is smaller than the view): beyond that radius [in fields] the
+  // PSF is continued along its own radius as a power law, the level and the exponent taken from
+  // the PSF itself in that direction (rings at uSkirt and 0.7 uSkirt), and it is blended into that
+  // continuation over the last fifth of the radius: the first frame has neither a boundary nor a
+  // change of texture where the previewed field ends.
+  float r = length(th) / uFov, km = 0.0;
+  vec3 model = vec3(0.0);
+  if (uSkirt > 0.0 && r > 0.8 * uSkirt) {
+    vec2 dir = th / (uFov * r);
+    vec3 s1 = ring(dir, uSkirt), s2 = ring(dir, 0.7 * uSkirt);
+    float l1 = s1.r + s1.g + s1.b, l2 = s2.r + s2.g + s2.b;
+    float p = l1 > 0.0 && l2 > l1 ? clamp(log(l2 / l1) / log(1.0 / 0.7), 2.0, 7.0) : 3.0;
+    model = s1 * pow(uSkirt / r, p) * uGain;
+    km = smoothstep(0.8 * uSkirt, uSkirt, r);
+    if (km >= 1.0) { o = vec4(model, model.g * uZw); return; }
+  }
   vec2 e = min(uv, 1.0 - uv);
   float edge = min(e.x, e.y);
   if (edge <= 0.0) discard;
   vec3 c;
   if (uLod < 0.0) c = bspline(uPsf, uv);
   else { c = textureLod(uPsf, uv, 0.0).rgb; if (uLod > 0.0) c = mix(c, textureLod(uPsfHalf, uv, 0.0).rgb, uLod); }
-  c = max(c, 0.0) * uGain * smoothstep(0.0, uFade, edge);
+  c = mix(max(c, 0.0) * uGain * smoothstep(0.0, uFade, edge), model, km);
   o = vec4(c, c.g * uZw);        // alpha: the Z this light would have at its source's mean chromaticity
 }`;
 
@@ -3877,8 +4093,8 @@ void main() {
 
   /* Display: L = E·(wave + veil) + background -> linear sRGB -> tone map -> OETF (+ dither). */
   const FINAL_FS = HEAD + `
-uniform sampler2D uWave; uniform sampler2D uVeilTex;
-uniform float uE; uniform float uVeilOn; uniform float uExposure; uniform vec3 uBg; uniform mat3 uToRGB;
+uniform sampler2D uWave; uniform sampler2D uVeilTex; uniform sampler2D uCover;
+uniform float uE; uniform float uVeilOn; uniform float uExposure; uniform vec3 uBg; uniform float uBgIn; uniform mat3 uToRGB;
 uniform int uTone; uniform float uDecades;
 out vec4 o;
 vec3 oetf(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, 1e-12), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -3889,7 +4105,8 @@ vec3 fit(vec3 c, float y) {                 // desaturate toward grey of luminan
 }
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 xyz = uE * (texelFetch(uWave, p, 0).rgb + uVeilOn * texelFetch(uVeilTex, p, 0).rgb) + uBg;
+  // background: everywhere for emitter scenes; behind a picture only its veil share (uBgIn) remains
+  vec3 xyz = uE * (texelFetch(uWave, p, 0).rgb + uVeilOn * texelFetch(uVeilTex, p, 0).rgb) + uBg * (1.0 - texelFetch(uCover, p, 0).r * (1.0 - uBgIn));
   float Y = max(xyz.y, 0.0);
   vec3 rgb = uToRGB * xyz;
   float mn = min(rgb.r, min(rgb.g, rgb.b));
@@ -3914,14 +4131,16 @@ void main() {
 }`;
 
   // ---- perceptual rendering ('eye' tone map): composite, Gaussian scale space, final pass ----
-  /* Composite in cd/m²: RGB = XYZ = E·(wave + veil) + background; A = the same for the source-white Z. */
+  /* Composite in cd/m²: RGB = XYZ = E·(wave + veil) + background; A = the same for the source-white Z.
+   * The background is switched off where a picture covers it (uCover), except its veil share uBgIn. */
   const COMP_FS = HEAD + `
-uniform sampler2D uWave; uniform sampler2D uVeilTex; uniform float uE; uniform float uVeilOn; uniform vec3 uBg;
+uniform sampler2D uWave; uniform sampler2D uVeilTex; uniform sampler2D uCover; uniform float uE; uniform float uVeilOn; uniform vec3 uBg; uniform float uBgIn;
 out vec4 o;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec4 c = uE * (texelFetch(uWave, p, 0) + uVeilOn * texelFetch(uVeilTex, p, 0));
-  o = vec4(c.rgb + uBg, c.a + uBg.b);
+  float bw = 1.0 - texelFetch(uCover, p, 0).r * (1.0 - uBgIn);
+  o = vec4(c.rgb + uBg * bw, c.a + uBg.b * bw);
 }`;
   const DOWN_FS = HEAD + `
 uniform sampler2D uSrc; uniform vec2 uDst;
@@ -3969,6 +4188,12 @@ uniform sampler2D uB2; uniform sampler2D uB4; uniform sampler2D uB5;
 uniform vec2 uCanvas; uniform float uPixRad; uniform vec2 uFix; uniform float uGain; uniform float uBgA; uniform float uMix;
 uniform int uAcuity; uniform mat3 uToRGB; uniform vec3 uWhite; uniform mat3 uToLMS; uniform mat3 uConeRGB; uniform vec3 uConeY;
 uniform float uFovea; uniform float uAcuK;
+// uSurf > 0: a picture of daylit surfaces. A scene whose whole range fits a display needs no
+// compression: it is shown display-referred, linear up to a soft shoulder, with uSurf = 1 / (the
+// luminance of the picture's own white through this eye) — the adapted eye sees that white as white.
+// The compressive cone response is for light sources thousands of times above their surround.
+uniform float uSurf;
+float shoulder(float x) { return x < 0.75 ? x : 0.75 + 0.25 * (1.0 - exp(-(x - 0.75) / 0.25)); }
 out vec4 o;
 vec3 oetf(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, 1e-12), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -4022,12 +4247,14 @@ void main() {
   if (k > 0.7) rgb = Yv + (rgb - Yv) * ((0.7 + 0.3 * (1.0 - exp(-(k - 0.7) / 0.3))) / k);
   float sg = exp((1.0 - uMix) * log(semi(uBgA)) + uMix * log(semi(max(A, uBgA))));
   float yn = pow(Yv * uGain / sg, 0.73), yp = yn / (yn + 1.0);
+  if (uSurf > 0.0) yp = shoulder(Yv * uSurf * uGain);
   rgb *= yp / Yv;                                              // chromaticity kept, luminance Y'
   // Saturation: each cone class compresses on its own (same gain and sigma), so white light
   // bleaches to white while a narrow-band light keeps its colour until all three saturate.
   vec3 lms = max(uToLMS * vec3(Xv, Yv, Zv), 0.0);
   vec3 cv = pow(lms * (uGain / sg), vec3(0.73));
   vec3 cr = cv / (1.0 + cv);
+  if (uSurf > 0.0) { vec3 xs = lms * (uSurf * uGain); cr = vec3(shoulder(xs.x), shoulder(xs.y), shoulder(xs.z)); }
   vec3 cc = uConeRGB * cr;
   float yc = dot(uConeY, cr), cm = min(cc.r, min(cc.g, cc.b));
   if (cm < 0.0) cc = yc + (cc - yc) * (yc / max(yc - cm, 1e-30));     // outside sRGB: toward grey at its luminance
@@ -4041,7 +4268,7 @@ void main() {
   // A narrow-band light approaches the display's maximum through a soft shoulder instead of a hard
   // clip: a hard clip leaves a flat disc with a visible edge around a bright red or green source.
   float mx = max(rgb.r, max(rgb.g, rgb.b));
-  if (mx > 0.5) rgb *= mix(1.0, (0.5 + 0.5 * (1.0 - exp(-(mx - 0.5) / 0.5))) / mx, 1.0 - smoothstep(0.05, 0.25, wh));
+  if (mx > 0.5 && uSurf <= 0.0) rgb *= mix(1.0, (0.5 + 0.5 * (1.0 - exp(-(mx - 0.5) / 0.5))) / mx, 1.0 - smoothstep(0.05, 0.25, wh));
   vec3 over = max(rgb - 1.0, 0.0);
   if (over.r + over.g + over.b > 0.0) {
     vec3 tgt = mix(rgb / max(rgb.r, max(rgb.g, rgb.b)), cc, smoothstep(0.05, 0.25, wh));
@@ -4056,10 +4283,10 @@ void main() {
    * output texel holds the luminance (cd/m², before exposure / tone map) at the block centre (R)
    * and the block maximum (G). */
   const STATS_FS = HEAD + `
-uniform sampler2D uWave; uniform sampler2D uVeilTex; uniform float uE; uniform float uVeilOn; uniform float uBgY;
+uniform sampler2D uWave; uniform sampler2D uVeilTex; uniform sampler2D uCover; uniform float uE; uniform float uVeilOn; uniform float uBgY; uniform float uBgIn;
 uniform vec2 uCanvas; uniform float uCells;
 out vec4 o;
-float lum(ivec2 p) { return uE * (texelFetch(uWave, p, 0).g + uVeilOn * texelFetch(uVeilTex, p, 0).g) + uBgY; }
+float lum(ivec2 p) { return uE * (texelFetch(uWave, p, 0).g + uVeilOn * texelFetch(uVeilTex, p, 0).g) + uBgY * (1.0 - texelFetch(uCover, p, 0).r * (1.0 - uBgIn)); }
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   ivec2 p0 = ivec2(floor(vec2(c) * uCanvas / uCells)), p1 = max(p0 + 1, ivec2(floor(vec2(c + 1) * uCanvas / uCells)));
@@ -4110,6 +4337,90 @@ void main() {
   vec4 c = texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0);
   float keep = uMaskR > 0.0 && length(gl_FragCoord.xy - 0.5 - 0.5 * uM) > uMaskR ? 0.0 : 1.0;
   o = vec4(c.x, c.y, c.z, 1.0) * keep;
+}`;
+
+  // ---- picture scenes (amendments 15, 16): layered sRGB art -> depth groups -> three primaries -> ⊗ PSF ----
+  /* One rasterised layer (sRGB8 + straight alpha, decoded by the sampler) as premultiplied linear
+   * colour + coverage; read as two complex numbers (R + iG, B + iA) it goes straight into the FFT. */
+  const LAYER_FS = HEAD + `
+uniform sampler2D uSrc;
+out vec4 o;
+void main() { vec4 c = texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0); o = vec4(c.rgb * c.a, c.a); }`;
+  /* Copy with clamp to [0, 1] (a blurred layer on its way into the far -> near "over" composite). */
+  const CLAMP_FS = HEAD + `
+uniform sampler2D uSrc;
+out vec4 o;
+void main() { o = clamp(texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0), 0.0, 1.0); }`;
+  /* Coverage of the composite picture (for the background switch), and one depth group as luminance
+   * of the three primaries w = uA·rgb plus its coverage, re-centred on texel (0, 0) so that
+   * convolving does not shift: uSel 0 -> (w0, 0, w1, 0), 1 -> (w2, 0, coverage, 0), 2 -> coverage
+   * (not re-centred). */
+  const PRIM_FS = HEAD + `
+uniform sampler2D uSrc; uniform mat3 uA; uniform int uSel; uniform int uM;
+out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (uSel == 2) { o = vec4(clamp(texelFetch(uSrc, p, 0).a, 0.0, 1.0)); return; }
+  vec4 c = texelFetch(uSrc, (p + uM / 2) % uM, 0);
+  vec3 w = max(uA * c.rgb, 0.0);
+  o = uSel == 0 ? vec4(w.x, 0.0, w.y, 0.0) : vec4(w.z, 0.0, clamp(c.a, 0.0, 1.0), 0.0);
+}`;
+  /* XYZ PSF of one primary (times the per-channel gain of a partial sum) as (X + iY, Z). */
+  const PACK_FS = HEAD + `
+uniform sampler2D uSrc; uniform vec3 uGain;
+out vec4 o;
+void main() { o = vec4(texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0).rgb * uGain, 0.0); }`;
+  /* The same, box-averaged from the PSF's grid (uMs texels) onto a coarser picture grid (uM texels,
+   * uS PSF texels per picture texel; θ = 0 at the centre of texel M/2 in both): previews, where the
+   * picture spans the whole view on a coarse grid and the PSF only the centre on a fine one. */
+  const PACKS_FS = HEAD + `
+uniform sampler2D uSrc; uniform vec3 uGain; uniform float uS; uniform float uMs; uniform float uM;
+out vec4 o;
+void main() {
+  vec2 lo = (gl_FragCoord.xy - 0.5 - 0.5 * uM) * uS + 0.5 * uMs + 0.5 - 0.5 * uS;
+  if (lo.x + uS <= 0.0 || lo.y + uS <= 0.0 || lo.x >= uMs || lo.y >= uMs) { o = vec4(0.0); return; }
+  int n = int(min(ceil(uS), 16.0));
+  float h = uS / float(n);
+  vec3 s = vec3(0.0);
+  for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
+    vec2 q = lo + (vec2(float(i), float(j)) + 0.5) * h;
+    if (q.x > 0.0 && q.y > 0.0 && q.x < uMs && q.y < uMs) s += textureLod(uSrc, q / uMs, 0.0).rgb;
+  }
+  o = vec4(s / float(n * n) * uGain, 0.0);
+}`;
+  /* Σ over primaries in the frequency domain: (PSF spectrum) x (primary-map spectrum) x uScale.
+   * The zero-frequency term also receives the light this primary's PSF sends beyond the simulated
+   * field (uTarget = its total throughput XYZ, minus the sum actually inside the field) as a uniform
+   * level: in a picture wider than the field as much comes back in from outside as is lost. */
+  const MULADD_FS = HEAD + `
+uniform sampler2D uSrc; uniform sampler2D uKer; uniform int uSel; uniform float uScale;
+uniform vec3 uTarget; uniform float uPix2; uniform float uRem;
+out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 a = texelFetch(uSrc, p, 0), kk = texelFetch(uKer, p, 0);
+  vec2 k = (uSel == 1 ? kk.ba : kk.rg) * uScale;
+  o = vec4(a.x * k.x - a.y * k.y, a.x * k.y + a.y * k.x, a.z * k.x - a.w * k.y, a.z * k.y + a.w * k.x);
+  if (p == ivec2(0)) o.xyz += max(uTarget - uPix2 * a.xyz, 0.0) * uRem;
+}`;
+  /* The same zero-frequency remainder alone (drawn into texel (0, 0) only), for a depth group whose
+   * own sum is not the one being transformed back. */
+  const REM_FS = HEAD + `
+uniform sampler2D uSrc; uniform vec3 uTarget; uniform float uPix2; uniform float uRem;
+out vec4 o;
+void main() { o = vec4(max(uTarget - uPix2 * texelFetch(uSrc, ivec2(0), 0).xyz, 0.0) * uRem, 0.0); }`;
+  /* Occlusion by a nearer depth group (amendment 16), per primary and per XYZ channel:
+   * t = 1 - (coverage ⊗ PSF) / ∫PSF, the PSF being the nearer group's own; ∫PSF is the zero
+   * frequency of its spectrum (uNorm).  uMode 0: t alone (multiplied into the running sum of the
+   * farther groups by the blend); 1: (that running sum) x t, added to the output. */
+  const OCCL_FS = HEAD + `
+uniform sampler2D uAcc; uniform sampler2D uCov; uniform sampler2D uNorm; uniform int uMode;
+out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 n = texelFetch(uNorm, ivec2(0), 0).xyz;
+  vec3 t = 1.0 - clamp(texelFetch(uCov, p, 0).xyz / max(n, vec3(1e-30)), 0.0, 1.0);
+  o = uMode == 0 ? vec4(t, 1.0) : vec4(texelFetch(uAcc, p, 0).xyz * t, 1.0);
 }`;
 
   // ------------------------------------------------------------------ GL helpers
@@ -4206,7 +4517,8 @@ void main() {
         default: throw new Error('EyeSim.Engine: unhandled uniform type for ' + name);
       }
     }
-    if (o.blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); } else gl.disable(gl.BLEND);
+    if (o.blend === 'mul') { gl.enable(gl.BLEND); gl.blendFunc(gl.ZERO, gl.SRC_COLOR); }      // target x source
+    else if (o.blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, o.blend === 'over' ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE); } else gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
   /** Read the red (or all four) float channel(s) of a texture level. */
@@ -4354,7 +4666,8 @@ void main() {
       for (let k = 0; k < K; k++) { const r = ap.radiusMm[k]; rmin = Math.min(rmin, r); rmax = Math.max(rmax, r); s2 += r * r; }
       const c = new Float32Array(28), src = eye.zernike.coeffs;
       for (let j = 0; j < 28 && j < src.length; j++) c[j] = src[j];
-      E.K = K; E.rmin = rmin; E.rmax = rmax; E.area = Math.PI * s2 / K; E.coeffs = c;
+      let s1 = 0; for (let k = 0; k < K; k++) s1 += ap.radiusMm[k];
+      E.K = K; E.rmin = rmin; E.rmax = rmax; E.rmean = s1 / K; E.area = Math.PI * s2 / K; E.coeffs = c;
       E.cx = ap.cxMm || 0; E.cy = ap.cyMm || 0;
       // Half-width of the square (centred on the map origin) that must fit inside the grid.
       E.half = Math.min(Math.max(Math.abs(E.cx), Math.abs(E.cy)) + rmax, 0.5 * maps.widthMm);
@@ -4510,7 +4823,8 @@ void main() {
     const corr = o.correct === false ? this._corrTex(R, 1, 1, false, false) : this._corrTex(R, S, W, analytic, !!c.fine);
     const steps = [];
     const common = { uDx: dx, uInvLam: 1 / (lambdaNm * 1e-3), uC: E.coeffs, uInvRref: 1 / eye.zernike.refRadiusMm,
-      uHalfF: 0.5 * eye.chromatic.defocusD(lambdaNm), uChromC: eye.chromatic.centerMm,
+      // o.extraD: defocus of another object plane [D, positive = myopic], added to the chromatic one (amendment 16)
+      uHalfF: 0.5 * (eye.chromatic.defocusD(lambdaNm) + (+o.extraD || 0)), uChromC: eye.chromatic.centerMm,
       uIrisC: [E.cx, E.cy], uIrisRmin: E.rmin, uIrisRmax: E.rmax, uIris: E.iris, uIrisK: E.K, uEdge: this.edgeTex,
       uAmp: E.amp, uOpd: E.opd, uMapWidth: eye.maps.widthMm, uAnalytic: analytic ? 1 : 0 };
     if (c.fine) {
@@ -4626,7 +4940,9 @@ void main() {
     const fovReq = clamp(+this.view.fovDeg || 2, 1e-3, 120) * DEG, MARGIN = 1.3, FLOOR = 1.2;
     ray = ray || 0;
     const pitchCover = lamMinNm * 1e-6 / (2 * E.half), pitchScreen = 1.25 * fovReq / short;
-    const fovTarget = Math.max(MARGIN * fovReq, 2.3 * ray), fovWant = Math.max(1.5 * fovReq, MARGIN * fovReq * long / short, fovTarget);
+    // A picture must reach the ends of the longer canvas side (an emitter's PSF need not).
+    const pic = this.scene && this.scene.image ? 1.02 * fovReq * long / short : 0;
+    const fovTarget = Math.max(MARGIN * fovReq, 2.3 * ray, pic), fovWant = Math.max(1.5 * fovReq, MARGIN * fovReq * long / short, fovTarget);
     const cover = (f) => pow2ceil(f / pitchCover + 4), warnings = [];
     const pitchFine = Math.min(pitchCover, Math.max(pitchScreen, pitchCover / 4));
     let N, fov;
@@ -4635,8 +4951,8 @@ void main() {
       N = clamp(pow2ceil(g), 64, this.maxN);
       if (N !== g) warnings.push('Grid size ' + g + ' is not available; using ' + N + '.');
     } else {
-      N = cover(Math.max(FLOOR * fovReq, 2.05 * ray));                              // must hold
-      if (N > this.maxN) N = cover(FLOOR * fovReq);                                 // cannot hold the blur: at least keep the margin
+      N = cover(Math.max(FLOOR * fovReq, 2.05 * ray, pic));                         // must hold
+      if (N > this.maxN) N = cover(Math.max(FLOOR * fovReq, pic));                  // cannot hold the blur: at least keep the margin
       for (const [div, cap] of [[4, 1024], [2.2, 2048]]) {                          // cosmetic refinement of the pitch while it is cheap
         const n = pow2ceil(fovTarget / (1.15 * Math.min(pitchCover, Math.max(pitchScreen, pitchCover / div))) + 4);
         if (n <= cap) { N = Math.max(N, n); break; }
@@ -4653,8 +4969,10 @@ void main() {
       ') even on a ' + N + '² grid: light beyond the field edge is folded back.');
     return { N, fov, M: this._accSize(N, fov), warnings };
   };
-  /** Largest ray angle (rad) of the smooth wavefront (Zernike + chromatic defocus) over the pupil. */
-  Engine.prototype._maxRayAngle = function (lams) {
+  /** Largest ray angle (rad) of the smooth wavefront (Zernike + chromatic defocus + the extra
+   *  defocus of each depth group in dFs) over the pupil. */
+  Engine.prototype._maxRayAngle = function (lams, dFs) {
+    dFs = dFs && dFs.length ? dFs : [0];
     const eye = this.eye, ap = eye.aperture, K = ap.radiusMm.length, Z = NS.Zernike;
     const R = eye.zernike.refRadiusMm, c = eye.zernike.coeffs, h = 0.02, ax = eye.chromatic.centerMm[0], ay = eye.chromatic.centerMm[1];
     let best = 0;
@@ -4663,7 +4981,7 @@ void main() {
       const x = (ap.cxMm || 0) + r * Math.cos(phi), y = (ap.cyMm || 0) + r * Math.sin(phi);
       const gx = (Z.evaluate(c, (x + h) / R, y / R) - Z.evaluate(c, (x - h) / R, y / R)) / (2 * h);
       const gy = (Z.evaluate(c, x / R, (y + h) / R) - Z.evaluate(c, x / R, (y - h) / R)) / (2 * h);
-      for (const l of lams) { const F = eye.chromatic.defocusD(l); best = Math.max(best, Math.hypot(gx + F * (x - ax), gy + F * (y - ay))); }
+      for (const l of lams) for (const d of dFs) { const F = eye.chromatic.defocusD(l) + d; best = Math.max(best, Math.hypot(gx + F * (x - ax), gy + F * (y - ay))); }
     }
     return best * 1e-3;
   };
@@ -4674,7 +4992,7 @@ void main() {
     let S = this.acc[name];
     if (S && S.M === M && S.K === K) return S;
     this._freeAcc(name);
-    S = { M, K, w: M, h: M, tex: [], half: [], halfStamp: -1, stamp: 0, fbo: gl.createFramebuffer(), name };
+    S = { M, K, w: M, h: M, tex: [], half: [], halfStamp: -1, stamp: (this.accSerial = (this.accSerial | 0) + 1) * 1e6, fbo: gl.createFramebuffer(), name };
     gl.bindFramebuffer(gl.FRAMEBUFFER, S.fbo);
     const bufs = [];
     for (let k = 0; k < K; k++) {
@@ -4685,6 +5003,16 @@ void main() {
     }
     gl.drawBuffers(bufs);
     return (this.acc[name] = S);
+  };
+  /** One accumulation set per depth plane (index 0 keeps the plain name); surplus sets are freed. */
+  Engine.prototype._accSets = function (kind, M, K, count) {
+    const out = [];
+    for (let i = 0; i < count; i++) out.push(this._accSet(i ? kind + ':' + i : kind, M, K));
+    for (const name of Object.keys(this.acc)) {
+      const m = /^(\w+):(\d+)$/.exec(name);
+      if (m && m[1] === kind && +m[2] >= count) { this._freeAcc(name); delete this.acc[name]; }
+    }
+    return out;
   };
   Engine.prototype._freeAcc = function (name) {
     const S = this.acc[name];
@@ -4703,16 +5031,19 @@ void main() {
     return R.mono;
   };
 
-  /** All GPU passes for one anchor band: mono PSF at (N, fov) then spectral accumulation into `set`. */
+  /** All GPU passes for one anchor band: for each depth plane (cfg.dF[i] dioptres of extra defocus,
+   *  accumulation set cfg.sets[i]) the mono PSF at (N, fov), then its spectral accumulation. */
   Engine.prototype._anchorSteps = function (cfg, band) {
-    const G = this.G, R = this._fft(cfg.N), set = cfg.set, M = set.M, lut = this.plan.lut;
+    const G = this.G, R = this._fft(cfg.N), M = cfg.sets[0].M, lut = this.plan.lut, steps = [];
     this._monoTex(R, M);
-    const steps = this._monoSteps(R, band.lambda, cfg.fov, Object.assign({ bin: cfg.N / M }, cfg.pupil));
-    const pr = G.program('accum' + set.K, () => accumFS(set.K));
-    steps.push({ cost: this._costAccum(M, band, cfg.tapPx, set.K), run: () => G.draw(pr, set, {
-      uMono: R.mono, uCum: cfg.cum, uM: M, uHalfTexel: 0.5 / cfg.N, uSHi: band.sHi, uSLo: band.sLo, uLamA: band.lambda,
-      uTapPx: cfg.tapPx, uMaxTaps: 512, uRow: band.row, uCumMin: lut.minNm - 0.5 * lut.stepNm,
-      uCumInvStep: 1 / lut.stepNm, uCumCount: lut.count }, { blend: true }) });
+    cfg.sets.forEach((set, i) => {
+      for (const s of this._monoSteps(R, band.lambda, cfg.fov, Object.assign({ bin: cfg.N / M, extraD: cfg.dF[i] }, cfg.pupil))) steps.push(s);
+      const pr = G.program('accum' + set.K, () => accumFS(set.K));
+      steps.push({ cost: this._costAccum(M, band, cfg.tapPx, set.K), run: () => G.draw(pr, set, {
+        uMono: R.mono, uCum: cfg.cum, uM: M, uHalfTexel: 0.5 / cfg.N, uSHi: band.sHi, uSLo: band.sLo, uLamA: band.lambda,
+        uTapPx: cfg.tapPx, uMaxTaps: 512, uRow: band.row, uCumMin: lut.minNm - 0.5 * lut.stepNm,
+        uCumInvStep: 1 / lut.stepNm, uCumCount: lut.count }, { blend: true }) });
+    });
     return steps;
   };
 
@@ -4731,7 +5062,7 @@ void main() {
     this.sceneTex = null; this.veilGL = { tex: null, copy: null }; this.fence = null;
     this.conv = null; this.shown = null; this.job = null; this.luts = null; this.slice = null;
     this.statGL = { tex: null, buf: null, pending: false }; this.statKey = ''; this.lum = null;
-    this.fineGL = { fine: null, mid: null }; this.pp = null;
+    this.fineGL = { fine: null, mid: null }; this.pp = null; this.picGL = {};
   };
   Engine.prototype._invalidate = function (what) {
     if (!this.dirty) return;
@@ -4791,11 +5122,14 @@ void main() {
     this._checkCanvas();
     if (!(this.eye && this.plan && this.scene)) return;
     const t0 = now();
-    let cost = 0, status = false;
+    let cost = 0, status = false, presented = false;
     try {
       if (this.dirty.sim) { this.dirty.sim = false; cost = this._startJob(); status = true; }
       else if (this.job && this.job.phase !== 'done') { cost = this._runSlice(this.opts.sliceMs / this.msPerCost); status = this.job.statusDue; this.job.statusDue = false; }
-      if (this.dirty.scene || this.dirty.display || this.shownDirty) cost += this._present() + 1e-9;
+      // A tick that also composes is not used to calibrate the cost model: its one-off work (shader
+      // builds, canvas rasterisation, picture / emitter convolutions) would inflate ms-per-cost and
+      // shrink every later slice.
+      if (this.dirty.scene || this.dirty.display || this.shownDirty) { this._present(); presented = true; }
     } catch (e) {
       if (e.oom && this.maxN > 256) {                    // retry with a smaller grid limit
         this.maxN = Math.max(256, this.maxN / 2); this.oomNote = 'GPU memory is short: grid limited to ' + this.maxN + '².';
@@ -4808,9 +5142,9 @@ void main() {
         return;
       }
     }
-    if (cost > 0) {
+    if (cost > 0 || presented) {
       this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
-      this.slice = { t0, cost: cost > 1e-6 ? cost : 0, status };
+      this.slice = { t0, cost: cost > 1e-6 && !presented ? cost : 0, status };
     }
     if (this.fence || this.dirty.sim || (this.job && this.job.phase !== 'done')) this._schedule(true);
   };
@@ -4826,7 +5160,8 @@ void main() {
    *  where chromatic defocus changes the phase at the pupil margin by more than
    *  opts.anchorPhaseStep rad from one anchor to the next (cross-fading two PSFs whose defocus
    *  differs by more than that is where the anchor approximation fails first: large pupils, blue). */
-  Engine.prototype._anchorList = function (plan) {
+  Engine.prototype._anchorList = function (plan, dFs) {
+    dFs = dFs && dFs.length ? dFs : [0];
     // The plan's anchor count is the quality level: the tolerated phase step scales inversely with
     // it (anchorPhaseStep at 32 planned anchors, half that at 64, twice at 16).
     const base = Array.from(plan.anchorsNm), E = this.eyeGL, eye = this.eye;
@@ -4835,12 +5170,13 @@ void main() {
     const K = plan.spectrumIds.length, b0 = buildBands(plan, base), share = new Map();
     let tot = 0;
     for (const b of b0.bands) { let e = 0; for (let i = 0; i < K * 3; i++) e += b.energy[i]; share.set(b.lambda, e); tot += e; }
-    const phase = (l) => Math.PI * E.rmax * E.rmax * eye.chromatic.defocusD(l) / (l * 1e-3);
+    const phase = (l, d) => Math.PI * E.rmax * E.rmax * (eye.chromatic.defocusD(l) + d) / (l * 1e-3);
+    const dPhase = (a, b) => { let m = 0; for (const d of dFs) m = Math.max(m, Math.abs(phase(b, d) - phase(a, d))); return m; };
     const parts = [];
     let extra = 0;
     for (let i = 0; i + 1 < base.length; i++) {
       const lit = ((share.get(base[i]) || 0) + (share.get(base[i + 1]) || 0)) > 2e-3 * tot;
-      const k = lit ? Math.min(6, Math.max(1, Math.ceil(Math.abs(phase(base[i + 1]) - phase(base[i])) / step))) : 1;
+      const k = lit ? Math.min(6, Math.max(1, Math.ceil(dPhase(base[i], base[i + 1]) / step))) : 1;
       parts.push(k); extra += k - 1;
     }
     const room = Math.max(0, Math.max(this.opts.maxAnchors, 2 * base.length) - base.length), scale = extra > room ? room / extra : 1, out = [];
@@ -4857,15 +5193,18 @@ void main() {
     const plan = this.plan, K = plan.spectrumIds.length, A = plan.anchorsNm.length, t0 = now();
     if (!(K >= 1 && K <= this.gl.getParameter(this.gl.MAX_DRAW_BUFFERS))) throw new Error('EyeSim.Engine: the spectral plan must hold 1..' + this.gl.getParameter(this.gl.MAX_DRAW_BUFFERS) + ' spectra.');
     this._syncEye();
-    const lams = this._anchorList(plan), all = buildBands(plan, lams);
-    const job = (this.job = { t0, K, phase: 'done', done: 0, total: all.bands.length, planned: A, warnings: [], queue: [], next: 0, statusDue: false });
+    // Depth planes (amendment 16): one PSF set per distinct extra defocus; [0] for emitter scenes.
+    const depth = this._depthPlan(this.scene), dFs = depth.dF, nD = dFs.length;
+    const lams = this._anchorList(plan, dFs), all = buildBands(plan, lams);
+    const job = (this.job = { t0, K, phase: 'done', done: 0, total: all.bands.length, planned: A, warnings: [], queue: [], next: 0, statusDue: false,
+      dF: dFs, depthKey: depth.key });
     if (this.oomNote) job.warnings.push(this.oomNote);
     if (!all.bands.length) {
       job.grid = { N: 0, fov: 0, M: 0 }; job.warnings.push('The source spectrum has no power in the visible range.');
       this.shown = null; this.shownDirty = true; return 1e-9;
     }
     job.lamMin = all.bands[0].lambda;
-    job.ray = this._maxRayAngle(all.bands.map((b) => b.lambda));
+    job.ray = this._maxRayAngle(all.bands.map((b) => b.lambda), dFs);
     const grid = (job.grid = this._planGrid(job.lamMin, job.ray));
     job.warnings.push(...grid.warnings);
     job.total3 = new Float64Array(K * 3); job.done3 = new Float64Array(K * 3);
@@ -4884,7 +5223,7 @@ void main() {
     const est = (N, fov, M, bands, q, tapPx) => {
       let c = 0;
       for (const b of bands) { const m = this._costMono(N, b.lambda, fov, q); c += m.pupil + m.fft + m.intensity + this._costAccum(M, b, tapPx, K); }
-      return c;
+      return c * nD;
     };
     let Np = grid.N, pb = null, fovP = grid.fov, same = false;
     for (;;) {
@@ -4901,21 +5240,33 @@ void main() {
     for (const N of Array.from(this.fftRes.keys())) if (N !== grid.N && N !== Np) this._freeFFT(N);   // keep GPU memory bounded
     let cost = 0;
     if (same) {
-      const set = this._accSet('full', grid.M, K);
-      const cfg = { N: grid.N, fov: grid.fov, set, cum: this._newCum('full', all), pupil: FULL_Q, tapPx: 1 };
-      this._clear(set);
+      const sets = this._accSets('full', grid.M, K, nD);
+      const cfg = { N: grid.N, fov: grid.fov, sets, dF: dFs, cum: this._newCum('full', all), pupil: FULL_Q, tapPx: 1 };
+      for (const set of sets) this._clear(set);
       for (const b of all.bands) for (const s of this._anchorSteps(cfg, b)) { s.run(); cost += s.cost; }
-      set.stamp++; job.done = n; job.phase = 'done';
-      this.shown = { set, fov: grid.fov, N: grid.N, gain: new Float32Array(K * 3).fill(1), fade: edgeFade(all.bands) };
+      for (const set of sets) set.stamp++;
+      job.done = n; job.phase = 'done'; this.jobsDone = (this.jobsDone | 0) + 1;
+      this.shown = { set: sets[0], sets, dF: dFs, fov: grid.fov, N: grid.N, gain: new Float32Array(K * 3).fill(1), fade: edgeFade(all.bands) };
     } else {
-      const set = this._accSet('preview', this._accSize(Np, fovP), K);
-      const cfg = { N: Np, fov: fovP, set, cum: this._newCum('preview', pb), pupil: PREVIEW_Q, tapPx: 1.5 };
-      this._clear(set);
+      const sets = this._accSets('preview', this._accSize(Np, fovP), K, nD);
+      const cfg = { N: Np, fov: fovP, sets, dF: dFs, cum: this._newCum('preview', pb), pupil: PREVIEW_Q, tapPx: 1.5 };
+      for (const set of sets) this._clear(set);
       for (const b of pb.bands) for (const s of this._anchorSteps(cfg, b)) { s.run(); cost += s.cost; }
-      set.stamp++; job.phase = 'preview';
-      this.shown = { set, fov: fovP, N: Np, gain: new Float32Array(K * 3).fill(1), fade: edgeFade(pb.bands) };
+      for (const set of sets) set.stamp++;
+      job.phase = 'preview';
+      // The first frame must cover the whole view although this grid may only hold its centre: a
+      // picture is drawn on its own coarse grid over the full field (the PSFs are resampled onto it),
+      // an emitter's PSF is continued beyond the previewed field (uSkirt in EMIT_FS).
+      const pM = sets[0].M, whole = fovP >= grid.fov * 0.999;
+      let pic = null;
+      if (depth.groups.length && !(whole && pM <= 512)) {
+        const px = Math.min(this.canvas.width, this.canvas.height) * grid.fov / (clamp(+this.view.fovDeg || 2, 1e-3, 120) * DEG);
+        let Mp = 256; while (Mp < 512 && Mp * 2.6 < px) Mp *= 2;
+        pic = { fov: grid.fov, M: Math.min(Mp, grid.M) };
+      }
+      this.shown = { set: sets[0], sets, dF: dFs, fov: fovP, N: Np, gain: new Float32Array(K * 3).fill(1), fade: edgeFade(pb.bands), pic, skirt: !whole };
       job.order = spreadOrder(n).map((i) => all.bands[i]);
-      job.cfg = { N: grid.N, fov: grid.fov, set: null, cum: null, pupil: FULL_Q, tapPx: 1 };
+      job.cfg = { N: grid.N, fov: grid.fov, sets: null, dF: dFs, cum: null, pupil: FULL_Q, tapPx: 1 };
       job.all = all; job.switchAt = Math.min(n, Math.max(4, Math.ceil(n / 4)));
     }
     this.shownDirty = true; job.cpuMs = now() - t0;
@@ -4927,8 +5278,9 @@ void main() {
     const job = this.job, K = job.K;
     let cost = 0;
     if (job.phase === 'preview') {                       // first refinement slice: set up the full-quality target
-      job.cfg.set = this._accSet('full', job.grid.M, K); job.cfg.cum = this._newCum('full', job.all);
-      this._clear(job.cfg.set); job.phase = 'refining';
+      job.cfg.sets = this._accSets('full', job.grid.M, K, job.dF.length); job.cfg.cum = this._newCum('full', job.all);
+      for (const set of job.cfg.sets) this._clear(set);
+      job.phase = 'refining';
     }
     while (job.phase === 'refining') {
       if (!job.queue.length) job.queue = this._anchorSteps(job.cfg, job.order[job.next]);
@@ -4937,18 +5289,18 @@ void main() {
         const b = job.order[job.next++]; job.done++; job.statusDue = true;
         for (let i = 0; i < K * 3; i++) job.done3[i] += b.energy[i];
         const fin = job.next >= job.order.length;
-        if (fin) job.phase = 'done';
+        if (fin) { job.phase = 'done'; this.jobsDone = (this.jobsDone | 0) + 1; }
         // Show the (renormalised) partial sum, at most ~10 times a second (each update recomposes the
         // scene and reruns the perceptual blurs); extended emitters also cost an FFT convolution per
         // update, so refresh those only four times per job.
-        const ext = ((this.scene && this.scene.emitters) || []).some((e) => shapeParams(e, job.grid.fov / job.grid.M));
+        const ext = !!(this.scene && this.scene.image) || ((this.scene && this.scene.emitters) || []).some((e) => shapeParams(e, job.grid.fov / job.grid.M));
         const every = ext ? Math.max(1, Math.ceil(job.order.length / 4)) : 1, tNow = now();
         if (fin || (job.done >= job.switchAt && (job.done - job.switchAt) % every === 0 && tNow - (job.lastShow || 0) >= 100)) {
           job.lastShow = tNow;
           const gain = new Float32Array(K * 3);
           for (let i = 0; i < K * 3; i++) gain[i] = fin ? 1 : (job.done3[i] > 1e-9 * job.total3[i] ? job.total3[i] / job.done3[i] : 0);
-          job.cfg.set.stamp++;
-          this.shown = { set: job.cfg.set, fov: job.grid.fov, N: job.grid.N, gain, fade: edgeFade(job.order) };
+          for (const set of job.cfg.sets) set.stamp++;
+          this.shown = { set: job.cfg.sets[0], sets: job.cfg.sets, dF: job.dF, fov: job.grid.fov, N: job.grid.N, gain, fade: edgeFade(job.order) };
           this.shownDirty = true;
         }
       }
@@ -4967,10 +5319,14 @@ void main() {
 
   // ------------------------------------------------------------------ inputs
   Engine.prototype.setEye = function (eye) { this.eye = eye; this._invalidate('sim'); };
-  Engine.prototype.setLight = function (plan) { if (plan === this.plan) return; this.plan = plan; this._invalidate('sim'); };
+  Engine.prototype.setLight = function (plan) { if (plan === this.plan) return; this.plan = plan; this.planSerial = (this.planSerial | 0) + 1; this._invalidate('sim'); };
   Engine.prototype.setScene = function (scene) {
     if (scene === this.scene) return;
-    this.scene = scene; this.sceneSerial = (this.sceneSerial | 0) + 1; this._invalidate('scene');
+    const was = !!(this.scene && this.scene.image);
+    this.scene = scene; this.sceneSerial = (this.sceneSerial | 0) + 1;
+    // a picture changes the field the grid must cover; its depth planes decide which PSFs are computed
+    const planes = this.job && this.job.depthKey !== this._depthPlan(scene).key;
+    this._invalidate(was !== !!(scene && scene.image) || planes ? 'sim' : 'scene');
   };
   Engine.prototype.setView = function (v) {
     v = v || {};
@@ -5021,30 +5377,48 @@ void main() {
     const cmp = w * h / 1e6;
     let T = this.sceneTex, fresh = false, cost = cmp * 4, composed = false;
     if (!T || T.w !== w || T.h !== h) {
-      if (T) { G.free(T.wave); G.free(T.veil); }
-      T = this.sceneTex = { w, h, wave: G.tex(w, h, gl.RGBA32F), veil: G.tex(w, h, gl.RGBA32F), stamp: (this.stampBase = (this.stampBase | 0) + 1000003) };
+      if (T) { G.free(T.wave); G.free(T.veil); G.free(T.cover); }
+      T = this.sceneTex = { w, h, wave: G.tex(w, h, gl.RGBA32F), veil: G.tex(w, h, gl.RGBA32F), cover: G.tex(w, h, gl.R8), covered: true, bgIn: 0,
+        stamp: (this.stampBase = (this.stampBase | 0) + 1000003) };
       fresh = true;
     }
     const D = this.display, sh = this.shown, plan = this.plan, K = plan.spectrumIds.length;
     const ems = (this.scene.emitters || []), pixRad = clamp(+this.view.fovDeg || 2, 1e-3, 120) * DEG / Math.min(w, h);
+    const img = this.scene.image && Array.isArray(this.scene.image.layers) && this.scene.image.layers.length ? this.scene.image : null;
     const common = { uCanvas: [w, h], uPixRad: pixRad };
     if (fresh || this.dirty.scene || this.shownDirty) {
       composed = true;
       this._clear(T.wave);
+      if (T.covered) { this._clear(T.cover); T.covered = false; }
+      if (!img && Object.keys(this.picGL).length) this._freePictures();
       if (sh) {
         const set = sh.set, lod = Math.log2(pixRad / (sh.fov / set.M));
-        if (lod > 0.02 && set.halfStamp !== set.stamp) {
+        // (the outer fifth of the usable preview field holds too much folded-back light to extrapolate from)
+        const skirt = sh.skirt ? 0.8 * Math.max(0.1, 0.5 - sh.fade) : 0;
+        if ((lod > 0.02 || skirt > 0) && set.halfStamp !== set.stamp) {
           const hp = G.program('half', () => HALF_FS);
           for (let k = 0; k < K; k++) G.draw(hp, set.half[k], { uSrc: set.tex[k], uInv: [1 / set.M, 1 / set.M] });
           set.halfStamp = set.stamp;
         }
         const ep = G.program('emit', () => EMIT_FS), t3 = this.job && this.job.total3;
+        const P = img ? this._picture(sh, img) : null;
+        if (P) {                                          // picture scene: the convolved picture and its coverage
+          T.covered = true;
+          // (no rim fade: the picture convolution is circular, its rim is as good as its centre)
+          // (the picture has its own grid: the PSFs', or for a preview a coarser one over the whole field)
+          const pl = Math.log2(pixRad / (P.fov / P.M));
+          const at = { uLod: pl > 0.02 ? Math.min(pl, 1) : (pl < -0.4 ? -1 : 0), uEmit: [0, 0], uFov: P.fov, uHalfTexel: 0.5 / P.M, uSize: P.M,
+            uFade: 0.003, uGain: [1, 1, 1], uSkirt: 0 };
+          G.draw(ep, T.wave, Object.assign({ uPsf: P.out.tex, uPsfHalf: P.out.half, uZw: D65[2] }, at, common), { blend: true });
+          G.draw(ep, T.cover, Object.assign({ uPsf: P.cov.tex, uPsfHalf: P.cov.half, uZw: 0 }, at, common));
+          cost += cmp * 8 + P.cost; P.cost = 0;
+        }
         for (const e of ems) {
           const k = clamp(e.spectrumIndex | 0, 0, K - 1), src = this._emitterSource(e, k, sh);
           const zw = t3 && t3[k * 3 + 1] > 0 ? t3[k * 3 + 2] / t3[k * 3 + 1] : plan.white[k * 3 + 2] / Math.max(plan.white[k * 3 + 1], 1e-9);
           cost += cmp * 4;
           G.draw(ep, T.wave, Object.assign({ uPsf: src.tex, uPsfHalf: src.half, uLod: lod > 0.02 ? Math.min(lod, 1) : (lod < -0.4 ? -1 : 0),
-            uEmit: [e.xDeg * DEG, e.yDeg * DEG], uFov: sh.fov, uHalfTexel: 0.5 / set.M, uSize: set.M, uFade: sh.fade, uZw: zw,
+            uEmit: [e.xDeg * DEG, e.yDeg * DEG], uFov: sh.fov, uHalfTexel: 0.5 / set.M, uSize: set.M, uFade: sh.fade, uZw: zw, uSkirt: skirt,
             uGain: [e.weight * sh.gain[k * 3], e.weight * sh.gain[k * 3 + 1], e.weight * sh.gain[k * 3 + 2]] }, common), { blend: true });
         }
       }
@@ -5056,6 +5430,12 @@ void main() {
     if (fresh || this.dirty.scene || vch || this.veilPlan !== plan || this.veilPix !== pixRad) {
       composed = true;
       this._clear(T.veil);
+      T.bgIn = 0;
+      if (img) {                                          // picture: its mean luminance x the veil's integral over it (uniform)
+        const pv = this._pictureVeil(img);
+        gl.clearColor(pv.xyz[0], pv.xyz[1], pv.xyz[2], pv.xyz[2]); gl.clear(gl.COLOR_BUFFER_BIT);
+        T.bgIn = pv.bgIn;
+      }
       if (V.n) {
         const vp = G.program('veil', () => VEIL_FS);
         for (const e of ems) {
@@ -5072,6 +5452,7 @@ void main() {
     const adm = this.eye.derived && isFinite(this.eye.derived.admission) ? +this.eye.derived.admission : 1;
     const L = NS.Light || {}, m = L.XYZ_TO_SRGB || XYZ2RGB, d65 = L.D65 || D65, bg = (+D.backgroundCdM2 || 0) * adm;
     const E = +D.illuminanceLux || 0, von = D.veil === false ? 0 : 1, bgXYZ = [bg * d65[0], bg * d65[1], bg * d65[2]];
+    const bgIn = von * T.bgIn;                           // share of the background still seen behind a picture (its veil)
     const toRGB = [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]], exposure = D.exposure == null ? 1 : +D.exposure;
     const mode = D.tonemap === 'log' ? 1 : D.tonemap === 'linear' ? 2 : D.tonemap === 'eye-v1' ? 0 : 3;
     if (composed) T.stamp = (T.stamp | 0) + 1;
@@ -5080,8 +5461,15 @@ void main() {
       // luminance before the locally adapted response; the adaptation itself is computed here.
       const semi = L.semiSaturation || semiSaturation, fx = D.fixation || [0, 0], cone = coneMatrices(m, d65);
       // Half-saturation luminance of the global curve: the weight colour is pooled with.
-      const y0 = semi(bg) / Math.max(exposure * semi(+D.backgroundCdM2 || 0), 1e-30);
-      const PP = this._percept(T, E, von, bgXYZ, pixRad, y0);
+      // Picture scenes in 'eye-v3': the luminance of the picture's white through this eye.
+      let surf = 0;
+      if (img && D.tonemap === 'eye-v3') {
+        const st = this._pictureStats(img), omega = img.widthDeg * DEG * img.heightDeg * DEG, Lw = E * adm / Math.max(omega * st.Y, 1e-30);
+        surf = Lw > 0 ? 1 / Lw : 0;
+      }
+      const gain = exposure * semi(+D.backgroundCdM2 || 0);
+      const y0 = surf > 0 ? 0.5 / (surf * Math.max(gain, 1e-30)) : semi(bg) / Math.max(gain, 1e-30);
+      const PP = this._percept(T, E, von, bgXYZ, pixRad, y0, bgIn);
       cost += PP.cost; PP.cost = 0;
       // 'eye' adapts half-way to the local 5' luminance. 'eye-v3' is the hybrid: the same colour,
       // acuity and per-cone stages, but one global curve set by the background (as in 'eye-v1'), so
@@ -5094,20 +5482,20 @@ void main() {
         Math.hypot((+e.xDeg || 0) - (+fx[0] || 0), (+e.yDeg || 0) - (+fx[1] || 0)) - (+e.sizeArcmin || 0) / 120 < 0.3) ? 1 : 0;
       G.draw(G.program('eye2', () => EYE2_FS), null, { uComp: PP.comp, uL0: PP.use[0], uL1: PP.use[1], uL2: PP.use[2], uL3: PP.use[4], uL4: PP.use[7],
         uB2: PP.useW[3], uB4: PP.useW[5], uB5: PP.use[6], uCanvas: [w, h], uPixRad: pixRad, uFix: [(+fx[0] || 0) * DEG, (+fx[1] || 0) * DEG],
-        uGain: exposure * semi(+D.backgroundCdM2 || 0), uBgA: bg, uMix: localMix, uAcuity: D.acuity === false ? 0 : 1, uToRGB: toRGB, uWhite: d65,
+        uGain: gain, uSurf: surf, uBgA: bg, uMix: localMix, uAcuity: D.acuity === false ? 0 : 1, uToRGB: toRGB, uWhite: d65,
         uToLMS: cone.toLMS, uConeRGB: cone.toRGB, uConeY: cone.y, uFovea: D.tonemap === 'eye-v3' ? 0 : fovea,
         uAcuK: clamp(isFinite(+D.acuityScale) && +D.acuityScale > 0 ? +D.acuityScale : 1, 0.25, 4) });
     } else {
-      G.draw(G.program('final', () => FINAL_FS), null, { uWave: T.wave, uVeilTex: T.veil, uE: E, uVeilOn: von, uExposure: exposure, uBg: bgXYZ,
-        uToRGB: toRGB, uTone: mode, uDecades: +D.logDecades || 7 });
+      G.draw(G.program('final', () => FINAL_FS), null, { uWave: T.wave, uVeilTex: T.veil, uCover: T.cover, uE: E, uVeilOn: von, uExposure: exposure, uBg: bgXYZ,
+        uBgIn: bgIn, uToRGB: toRGB, uTone: mode, uDecades: +D.logDecades || 7 });
     }
     // Luminance statistics (status.lum): 64 x 64 blocks, read back through a pixel-pack buffer once
     // the GPU has finished (see _tick), so the pipeline never waits for it.
-    const skey = [E, von, bg * d65[1], w, h].join(',');
+    const skey = [E, von, bg * d65[1], w, h, bgIn].join(',');
     if (composed || skey !== this.statKey) {
       const ST = this.statGL;
       if (!ST.tex) { ST.tex = G.tex(64, 64, gl.RGBA32F); ST.buf = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ST.buf); gl.bufferData(gl.PIXEL_PACK_BUFFER, 64 * 64 * 16, gl.DYNAMIC_COPY); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); }
-      G.draw(G.program('stats', () => STATS_FS), ST.tex, { uWave: T.wave, uVeilTex: T.veil, uE: E, uVeilOn: von, uBgY: bg * d65[1], uCanvas: [w, h], uCells: 64 });
+      G.draw(G.program('stats', () => STATS_FS), ST.tex, { uWave: T.wave, uVeilTex: T.veil, uCover: T.cover, uE: E, uVeilOn: von, uBgY: bg * d65[1], uBgIn: bgIn, uCanvas: [w, h], uCells: 64 });
       gl.bindFramebuffer(gl.FRAMEBUFFER, G.fbo(ST.tex)); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ST.buf);
       gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.FLOAT, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -5146,7 +5534,7 @@ void main() {
    *  Each blur runs on the level of a box pyramid where its sigma is 1.5-3 texels, so a canvas-wide
    *  blur costs no more than a 3-pixel one.
    *  Re-run only when the composite, illuminance, background, veil switch or scale change. */
-  Engine.prototype._percept = function (T, E, von, bgXYZ, pixRad, y0) {
+  Engine.prototype._percept = function (T, E, von, bgXYZ, pixRad, y0, bgIn) {
     const gl = this.gl, G = this.G, w = T.w, h = T.h;
     let PP = this.pp;
     if (!PP || PP.w !== w || PP.h !== h) {
@@ -5154,10 +5542,10 @@ void main() {
       PP = this.pp = { w, h, key: '', comp: G.tex(w, h, gl.RGBA32F, { linear: true }), lv: [], out: [], use: [], cost: 0,
         compW: G.tex(w, h, gl.RGBA32F, { linear: true }), lvW: [], outW: [], useW: [] };
     }
-    const key = [T.stamp, E, von, bgXYZ.join(), pixRad, y0].join('|');
+    const key = [T.stamp, E, von, bgXYZ.join(), pixRad, y0, bgIn].join('|');
     if (PP.key === key) return PP;
     PP.key = key;
-    G.draw(G.program('comp', () => COMP_FS), PP.comp, { uWave: T.wave, uVeilTex: T.veil, uE: E, uVeilOn: von, uBg: bgXYZ });
+    G.draw(G.program('comp', () => COMP_FS), PP.comp, { uWave: T.wave, uVeilTex: T.veil, uCover: T.cover, uE: E, uVeilOn: von, uBg: bgXYZ, uBgIn: bgIn || 0 });
     const p = pixRad / DEG * 60, maxL = Math.max(0, Math.floor(Math.log2(Math.min(w, h) / 24)));    // coarsest level keeps >= 24 texels
     const size = (L) => [Math.max(1, Math.ceil(w / Math.pow(2, L))), Math.max(1, Math.ceil(h / Math.pow(2, L)))];
     const level = (L) => PP.lv[L] || (PP.lv[L] = { ds: null, tmp: null });
@@ -5226,6 +5614,279 @@ void main() {
     for (const lv of PP.lvW) if (lv) { this.G.free(lv.ds); this.G.free(lv.tmp); }
     this.pp = null;
   };
+  // ------------------------------------------------------------------ picture scenes (amendments 15, 16)
+  function inv3(m) {                                       // row-major 3 x 3 inverse
+    const d = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    return [m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+      m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+      m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]].map((v) => v / d);
+  }
+  function mul3(a, b) { const o = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o.push(a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]); return o; }
+  /** ∫∫ veil dΩ over a rectangle of half-sizes a, b [rad] centred on the source direction (polar
+   *  quadrature; a = b = Infinity: the whole forward hemisphere). */
+  function veilIntegral(veil, a, b) {
+    const th = veil.thetaDeg, ps = veil.psf, n = ps.length, all = !isFinite(a);
+    const at = (rad) => {
+      const deg = rad / DEG;
+      if (deg <= th[0]) return ps[0];
+      if (deg >= th[n - 1]) return ps[n - 1];
+      let i = 0, j = n - 1; while (j - i > 1) { const m = (i + j) >> 1; if (th[m] <= deg) i = m; else j = m; }
+      const f = Math.log(deg / th[i]) / Math.log(th[i + 1] / th[i]);
+      return Math.exp(Math.log(Math.max(ps[i], 1e-30)) * (1 - f) + Math.log(Math.max(ps[i + 1], 1e-30)) * f);
+    };
+    const r0 = 1e-5, r1 = all ? Math.PI / 2 : Math.hypot(a, b), steps = 600, q = Math.log(r1 / r0) / steps;
+    let sum = Math.PI * r0 * r0 * at(0);
+    for (let i = 0; i < steps; i++) {
+      const r = r0 * Math.exp((i + 0.5) * q);
+      const f = all ? Math.sin(r) / r : Math.max(0, 1 - (2 / Math.PI) * ((r > a ? Math.acos(a / r) : 0) + (r > b ? Math.acos(b / r) : 0)));
+      sum += at(r) * 2 * Math.PI * r * f * r * q;
+    }
+    return sum;
+  }
+  const DEPTH_TOL_D = 0.1, MAX_DEPTH_GROUPS = 3;
+  /** Depth groups of a picture (amendment 16): consecutive layers (paint order, far -> near) whose
+   *  vergences span at most DEPTH_TOL_D dioptres (more, if that would make over MAX_DEPTH_GROUPS
+   *  groups).  A group is imaged at one vergence v: the target's own while that lies inside the
+   *  group's range (the group's PSF is then the target-plane one and each layer's small distance
+   *  from the target is its disc blur); otherwise the mean vergence of its layers weighted by the
+   *  light each shows (weight[i]), approached over the first 0.25 D outside the range so that
+   *  nothing jumps as the focus crosses the group.  dF = 1/focusM - v [D], positive = myopic. */
+  function pictureGroups(img, weight) {
+    const vF = img.focusM > 0 && isFinite(img.focusM) ? 1 / img.focusM : 0;
+    const vs = img.layers.map((l) => (l && l.distanceM > 0 && isFinite(l.distanceM) ? 1 / l.distanceM : 0));
+    let groups;
+    for (let tol = DEPTH_TOL_D; ; tol *= 1.6) {
+      groups = [];
+      let g = null;
+      vs.forEach((v, i) => {
+        if (!g || Math.max(g.vMax, v) - Math.min(g.vMin, v) > tol) groups.push((g = { layers: [], vMin: v, vMax: v }));
+        g.vMin = Math.min(g.vMin, v); g.vMax = Math.max(g.vMax, v); g.layers.push({ layer: img.layers[i], v, index: i });
+      });
+      if (groups.length <= MAX_DEPTH_GROUPS) break;
+    }
+    for (const g of groups) {
+      let sw = 0, sv = 0;
+      for (const L of g.layers) { const w = Math.max(0, +(weight && weight[L.index]) || 0); sw += w; sv += w * L.v; }
+      const mean = sw > 0 ? sv / sw : 0.5 * (g.vMin + g.vMax), edge = clamp(vF, g.vMin, g.vMax);
+      g.v = edge + (mean - edge) * Math.min(1, Math.abs(vF - edge) / 0.25);
+      if (Math.abs(vF - g.v) < 0.0125) g.v = vF;          // (80 m and beyond: the target plane itself)
+      g.dF = Math.round((vF - g.v) * 1000) / 1000;
+    }
+    return groups;
+  }
+  /** The depth planes a job computes PSFs for: dF[i] dioptres of extra defocus each (one accumulation
+   *  set per entry).  Emitter scenes: [0], the target plane.  Pictures: one per distinct group
+   *  defocus; the target plane comes first when a group lies in it, when emitters share the scene
+   *  or while readPSF is in use. */
+  Engine.prototype._depthPlan = function (scene) {
+    const img = scene && scene.image && Array.isArray(scene.image.layers) && scene.image.layers.length ? scene.image : null;
+    if (!img) return { groups: [], dF: [0], key: '0' };
+    this.picGroups = this.picGroups || new WeakMap();
+    let c = this.picGroups.get(img.layers);              // (keyed by the layer list: scene objects are remade on every change)
+    if (!c || c.focusM !== img.focusM || c.n !== img.layers.length) {
+      const st = this._pictureStats(img);
+      c = { focusM: img.focusM, n: img.layers.length, groups: pictureGroups(img, st.layers.map((v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2])) };
+      this.picGroups.set(img.layers, c);
+    }
+    const dF = [];
+    // (readPSF "recently" = no more than one job has completed since without it being called again)
+    const asked = this.targetAsked != null && (this.jobsDone | 0) - this.targetAsked <= 1;
+    if (asked || (scene.emitters || []).length || c.groups.some((g) => g.dF === 0)) dF.push(0);
+    for (const g of c.groups) if (!dF.includes(g.dF)) dF.push(g.dF);
+    return { groups: c.groups, dF, key: dF.join(',') };
+  };
+  /** Mean colour of the whole picture (linear sRGB over its full rectangle, layers occluding each
+   *  other, from a 256² raster): its luminance sets the scale that makes the whole picture deliver
+   *  display.illuminanceLux, however little of it the simulated field shows.  layers[i] = the part
+   *  of that mean contributed by layer i (what it shows past the nearer layers). */
+  Engine.prototype._pictureStats = function (img) {
+    this.picStats = this.picStats || new WeakMap();
+    let st = this.picStats.get(img.layers);
+    if (st && st.layers.length === img.layers.length) return st;
+    const n = 256, cv = (this.statCanvas = this.statCanvas || document.createElement('canvas'));
+    cv.width = n; cv.height = n;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    const lin = new Float64Array(256), rgb = [0, 0, 0], open = new Float32Array(n * n).fill(1), layers = [];
+    for (let i = 0; i < 256; i++) { const v = i / 255; lin[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    for (let i = img.layers.length - 1; i >= 0; i--) {       // near -> far, each layer alone
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, n, n);
+      ctx.save(); ctx.setTransform(n / 1000, 0, 0, n / 1000, 0, 0);
+      try { img.layers[i].draw(ctx); } catch (e) { console.error(e); }
+      ctx.restore();
+      const d = ctx.getImageData(0, 0, n, n).data, v = [0, 0, 0];
+      for (let q = 0, j = 0; j < d.length; q++, j += 4) {
+        if (!d[j + 3]) continue;
+        const a = d[j + 3] / 255, w = open[q] * a;
+        v[0] += lin[d[j]] * w; v[1] += lin[d[j + 1]] * w; v[2] += lin[d[j + 2]] * w;
+        open[q] *= 1 - a;
+      }
+      for (let c = 0; c < 3; c++) { v[c] /= n * n; rgb[c] += v[c]; }
+      layers[i] = v;
+    }
+    const M = inv3((NS.Light && NS.Light.XYZ_TO_SRGB) || XYZ2RGB), xyz = [0, 0, 0];
+    for (let r = 0; r < 3; r++) xyz[r] = M[r * 3] * rgb[0] + M[r * 3 + 1] * rgb[1] + M[r * 3 + 2] * rgb[2];
+    st = { rgb, xyz, Y: xyz[1], layers };
+    this.picStats.set(img.layers, st);
+    return st;
+  };
+  /** Uniform veil of a picture [XYZ per lux] = its mean colour at unit mean luminance x ∫veil over
+   *  the picture / its solid angle; bgIn = the part of a uniform background that still reaches a
+   *  point behind the picture (the background's veil from outside it, relative to its admission). */
+  Engine.prototype._pictureVeil = function (img) {
+    const v = this.eye.veil, st = this._pictureStats(img), a = 0.5 * img.widthDeg * DEG, b = 0.5 * img.heightDeg * DEG;
+    if (!v || !v.psf || v.psf.length < 2 || !(st.Y > 0) || !(a > 0 && b > 0)) return { xyz: [0, 0, 0], bgIn: 0 };
+    const adm = this.eye.derived && isFinite(this.eye.derived.admission) ? +this.eye.derived.admission : 1;
+    const vin = veilIntegral(v, a, b), k = vin / (4 * a * b);
+    return { xyz: [k * st.xyz[0] / st.Y, k, k * st.xyz[2] / st.Y], bgIn: clamp((veilIntegral(v, Infinity, Infinity) - vin) / Math.max(adm, 1e-6), 0, 1) };
+  };
+  /** Picture state for the accumulation shown: rasterised per depth group and split into primaries
+   *  when the scene, field, grid, pupil or plan changes; convolved with the groups' PSFs and
+   *  composited when those change.  Its grid is the PSFs' own, or (sh.pic: previews) a coarser one
+   *  spanning the whole field of the job. */
+  Engine.prototype._picture = function (sh, img) {
+    const gl = this.gl, G = this.G, st = this._pictureStats(img), depth = this._depthPlan(this.scene);
+    if (!(st.Y > 0) || !(img.widthDeg > 0 && img.heightDeg > 0)) return null;
+    const M = sh.pic ? sh.pic.M : sh.set.M, fov = sh.pic ? sh.pic.fov : sh.fov, name = sh.set.name, nG = depth.groups.length;
+    let P = this.picGL[name];
+    if (!P || P.M !== M || P.grp.length !== nG) {
+      this._freePicture(name);
+      const f = () => G.tex(M, M, gl.RGBA32F);
+      P = this.picGL[name] = { M, layer: G.tex(M, M, gl.SRGB8_ALPHA8), grp: [], sum: f(), acc: nG > 1 ? f() : null, a: f(), b: f(), ker: f(),
+        cost: 0, rasterKey: '', convKey: '',
+        out: { tex: G.tex(M, M, gl.RGBA32F, { linear: true }), half: G.tex(M / 2, M / 2, gl.RGBA32F, { linear: true }) },
+        cov: { tex: G.tex(M, M, gl.R8, { linear: true }), half: G.tex(M / 2, M / 2, gl.R8, { linear: true }) } };
+      for (let i = 0; i < nG; i++) P.grp.push({ ker1: f(), ker2: f() });
+    }
+    P.fov = fov;
+    // The raster depends on the eye only through the layers' disc blurs (radius = mean iris radius
+    // [mm] x |layer vergence - group vergence| [D] = mrad; in eighths of a texel, none below 0.35):
+    // changing the eye or the focus re-rasterises only when one of them changes.
+    const picId = st.id || (st.id = this.picSerial = (this.picSerial | 0) + 1), pitch = fov / M;
+    P.discs = depth.groups.map((g) => g.layers.map((L) => { const r = Math.min(M / 4, this.eyeGL.rmean * 1e-3 * Math.abs(L.v - g.v) / pitch); return r < 0.35 ? 0 : Math.round(r * 8) / 8; }));
+    const rasterKey = [picId, this._primaries().join(','), fov, P.discs.map((d) => d.join(',')).join(';'), img.widthDeg, img.heightDeg].join('|');
+    if (P.rasterKey !== rasterKey) { this._pictureRaster(P, img, depth); P.rasterKey = rasterKey; P.convKey = ''; }
+    const convKey = sh.sets.map((x) => x.stamp).join(',') + '|' + sh.fov + '|' + depth.key + '|' + Array.from(sh.gain).join(',');
+    if (P.convKey !== convKey) { this._pictureConv(P, img, sh, st, depth); P.convKey = convKey; }
+    return P;
+  };
+  /** Linear RGB -> luminance of the three primaries: w = W⁻¹·M(sRGB->XYZ)·rgb, W = plan.white as
+   *  columns (column-major for the shader).  With fewer than three spectra: luminance on spectrum 0. */
+  Engine.prototype._primaries = function () {
+    const toXYZ = inv3((NS.Light && NS.Light.XYZ_TO_SRGB) || XYZ2RGB), w = this.plan.white, K = this.plan.spectrumIds.length;
+    const A = K >= 3 ? mul3(inv3([w[0], w[3], w[6], w[1], w[4], w[7], w[2], w[5], w[8]]), toXYZ) : [toXYZ[3], toXYZ[4], toXYZ[5], 0, 0, 0, 0, 0, 0];
+    return [A[0], A[3], A[6], A[1], A[4], A[7], A[2], A[5], A[8]];
+  };
+  /** Per depth group: its layers drawn with Canvas 2D, blurred by what their own depth adds to the
+   *  group's defocus, composited far -> near, and turned into the spectra of the three primary maps
+   *  and of the group's coverage (P.grp[i].ker1 = (w0, w1), ker2 = (w2, coverage)). */
+  Engine.prototype._pictureRaster = function (P, img, depth) {
+    const gl = this.gl, G = this.G, M = P.M, pitch = P.fov / M;
+    const cv = (this.picCanvas = this.picCanvas || document.createElement('canvas'));
+    if (cv.width !== M || cv.height !== M) { cv.width = M; cv.height = M; }
+    const ctx = cv.getContext('2d');
+    // The 1000 x 1000 unit square -> the picture's rectangle, centred on θ = 0 (texel M/2 of the grid;
+    // the canvas is uploaded upside down so that row 0 is the bottom, +θy up).
+    const Wpx = img.widthDeg * DEG / pitch, Hpx = img.heightDeg * DEG / pitch, tx = M / 2 + 0.5 - Wpx / 2, ty = M / 2 - 0.5 - Hpx / 2;
+    const R = { N: M, plan: this._fftPlanFor(M), lut: this._fftLut(M) };
+    const run = (a, b, sign) => { const st = []; const r = this._fftSteps(st, R, a, b, sign, 2); for (const x of st) x.run(); return r; };
+    const layerP = G.program('layer', () => LAYER_FS), clampP = G.program('clamp', () => CLAMP_FS), kerP = G.program('kernel', () => KERNEL_FS);
+    const mulP = G.program('mul', () => MUL_FS), primP = G.program('prim', () => PRIM_FS), A = this._primaries();
+    let passes = 2, ffts = 0;
+    this._clear(P.out.tex);                              // all groups over each other: only its coverage is kept
+    depth.groups.forEach((g, gi) => {
+      this._clear(P.sum);                                // this group: premultiplied linear RGB + coverage, far -> near
+      g.layers.forEach((L, li) => {
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, M, M);
+        ctx.save(); ctx.setTransform(Wpx / 1000, 0, 0, Hpx / 1000, tx, ty);
+        try { L.layer.draw(ctx); } catch (e) { console.error(e); }
+        ctx.restore();
+        gl.bindTexture(gl.TEXTURE_2D, P.layer.t);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        // What the group's PSF does not carry: this layer's defocus beyond the group's own, as a disc.
+        const rpx = P.discs[gi][li];
+        if (!(rpx > 0)) { G.draw(layerP, P.sum, { uSrc: P.layer }, { blend: 'over' }); passes += 1; return; }
+        G.draw(layerP, P.a, { uSrc: P.layer });
+        G.draw(kerP, P.ker, { uM: M, uShape: 0, uSize: [rpx, 0], uDir: [1, 0] });
+        const ker = run(P.ker, P.b, 1), free = ker === P.ker ? P.b : P.ker;
+        const f = run(P.a, free, 1), h = f === P.a ? free : P.a;
+        G.draw(mulP, h, { uSrc: f, uKer: ker, uInvM2: 1 / (M * M) });
+        G.draw(clampP, P.sum, { uSrc: run(h, f, -1) }, { blend: 'over' });
+        passes += 4; ffts += 3;
+      });
+      G.draw(clampP, P.out.tex, { uSrc: P.sum }, { blend: 'over' });
+      const T = P.grp[gi];
+      G.draw(primP, T.ker1, { uSrc: P.sum, uA: A, uSel: 0, uM: M });
+      G.draw(primP, T.ker2, { uSrc: P.sum, uA: A, uSel: 1, uM: M });
+      for (const key of ['ker1', 'ker2']) { const r = run(T[key], P.b, 1); if (r !== T[key]) { P.b = T[key]; T[key] = r; } }
+      passes += 3; ffts += 2;
+    });
+    G.draw(primP, P.cov.tex, { uSrc: P.out.tex, uA: A, uSel: 2, uM: M });
+    G.draw(G.program('half', () => HALF_FS), P.cov.half, { uSrc: P.cov.tex, uInv: [1 / M, 1 / M] });
+    P.cost += (M * M / 1e6) * 9 * (passes + 2 * ffts * R.plan.stages.length);
+  };
+  /** Per primary k:  out = Σ_groups (group colour ⊗ PSF_group,k) x Π_nearer groups
+   *  (1 - coverage ⊗ PSF_nearer,k / ∫PSF_nearer,k), far -> near (amendment 16), scaled so that the
+   *  whole picture delivers 1 lux.  The nearest group is summed over the primaries in the frequency
+   *  domain and transformed back once; every farther one needs its own image per primary.
+   *  K·(3·groups - 2) + 1 transforms: 4 for one group, 13 for two. */
+  Engine.prototype._pictureConv = function (P, img, sh, st, depth) {
+    const G = this.G, M = P.M, K = Math.min(3, this.plan.spectrumIds.length), pitch = P.fov / M, nG = depth.groups.length;
+    const R = { N: M, plan: this._fftPlanFor(M), lut: this._fftLut(M) };
+    const run = (a, b, sign) => { const s = []; const r = this._fftSteps(s, R, a, b, sign, 2); for (const x of s) x.run(); return r; };
+    // source share per pixel = w · (pixel solid angle) / (mean luminance x solid angle of the picture); 1/M² for the inverse FFT
+    const Wr = img.widthDeg * DEG, Hr = img.heightDeg * DEG, scale = pitch * pitch / (st.Y * Wr * Hr) / (M * M);
+    // Light a PSF sends beyond the simulated field: returned as a uniform level in proportion to the
+    // part of the picture that lies outside that field (none for a picture inside it; see MULADD_FS),
+    // each group by its share of the picture's mean colour.  The field meant is the job's (P.fov)
+    // even when a preview's PSF covers less: what a PSF lacks is mostly scattered far beyond either,
+    // and the preview must come out at the level of the refined image that replaces it.
+    const A = this._primaries(), wm = this.plan.whiteMedia || this.plan.white;
+    const adm = this.eye.derived && isFinite(this.eye.derived.admission) ? +this.eye.derived.admission : 1;
+    const outside = clamp(1 - Math.min(Wr, P.fov) * Math.min(Hr, P.fov) / (Wr * Hr), 0, 1);
+    const mean = depth.groups.map((g) => { const v = [0, 0, 0]; for (const L of g.layers) { const c = st.layers[L.index]; if (c) for (let i = 0; i < 3; i++) v[i] += c[i]; } return v; });
+    const setOf = (g) => { let b = 0; sh.dF.forEach((d, i) => { if (Math.abs(d - g.dF) < Math.abs(sh.dF[b] - g.dF)) b = i; }); return sh.sets[b]; };
+    // PSF grid -> picture grid (the same unless this is a preview on its own coarse grid)
+    const Ms = sh.set.M, ratio = pitch / (sh.fov / Ms), same = Ms === M && Math.abs(ratio - 1) < 1e-6;
+    const packP = same ? G.program('pack', () => PACK_FS) : G.program('packs', () => PACKS_FS);
+    const mulP = G.program('muladd', () => MULADD_FS), occlP = G.program('occl', () => OCCL_FS), unP = G.program('unsplit', () => UNSPLIT_FS);
+    this._clear(P.sum);
+    if (nG > 1) this._clear(P.out.tex);
+    for (let k = 0; k < K; k++) {
+      for (let gi = 0; gi < nG; gi++) {
+        const g = depth.groups[gi], T = P.grp[gi], last = gi === nG - 1;
+        G.draw(packP, P.a, { uSrc: setOf(g).tex[k], uGain: [sh.gain[k * 3], sh.gain[k * 3 + 1], sh.gain[k * 3 + 2]], uS: ratio, uMs: Ms, uM: M });
+        const S = run(P.a, P.b, 1), free = S === P.a ? P.b : P.a;                    // spectrum of this group's PSF for primary k
+        const rem = { uTarget: [adm * wm[k * 3], adm * wm[k * 3 + 1], adm * wm[k * 3 + 2]], uPix2: pitch * pitch,
+          uRem: Math.max(0, A[k] * mean[gi][0] + A[3 + k] * mean[gi][1] + A[6 + k] * mean[gi][2]) / st.Y * outside / (Wr * Hr) };
+        if (gi > 0) {                                    // what lies behind is dimmed by this group's blurred coverage
+          G.draw(mulP, P.ker, { uSrc: S, uKer: T.ker2, uSel: 1, uScale: 1 / (M * M), uTarget: [0, 0, 0], uPix2: 0, uRem: 0 });
+          const cov = run(P.ker, free, -1);
+          if (last) G.draw(occlP, P.out.tex, { uAcc: P.acc, uCov: cov, uNorm: S, uMode: 1 }, { blend: true });
+          else G.draw(occlP, P.acc, { uAcc: cov, uCov: cov, uNorm: S, uMode: 0 }, { blend: 'mul' });   // (uAcc unused in this mode; never the target)
+        }
+        const colour = { uSrc: S, uKer: k < 2 ? T.ker1 : T.ker2, uSel: k === 1 ? 1 : 0, uScale: scale };
+        if (last) G.draw(mulP, P.sum, Object.assign(colour, rem), { blend: true });
+        else {                                           // a farther group: its own image for this primary
+          G.draw(mulP, P.ker, Object.assign(colour, { uTarget: [0, 0, 0], uPix2: 0, uRem: 0 }));
+          G.draw(unP, P.acc, { uSrc: run(P.ker, free, -1), uM: M, uMaskR: 0 }, { blend: gi > 0 });
+          G.draw(G.program('rem', () => REM_FS), P.sum, Object.assign({ uSrc: S }, rem), { blend: true, size: [1, 1] });
+        }
+      }
+    }
+    G.draw(unP, P.out.tex, { uSrc: run(P.sum, P.a, -1), uM: M, uMaskR: 0 }, { blend: nG > 1 });
+    G.draw(G.program('half', () => HALF_FS), P.out.half, { uSrc: P.out.tex, uInv: [1 / M, 1 / M] });
+    P.cost += (M * M / 1e6) * 9 * ((K * (3 * nG - 2) + 1) * 2 * R.plan.stages.length + 4 * K * nG + 2);
+  };
+  Engine.prototype._freePicture = function (name) {
+    const P = this.picGL && this.picGL[name];
+    if (!P) return;
+    for (const t of [P.layer, P.sum, P.acc, P.a, P.b, P.ker, P.out.tex, P.out.half, P.cov.tex, P.cov.half].concat(...P.grp.map((g) => [g.ker1, g.ker2]))) this.G.free(t);
+    delete this.picGL[name];
+  };
+  Engine.prototype._freePictures = function () { for (const n of Object.keys(this.picGL || {})) this._freePicture(n); };
   function shapeRadiusDeg(e) { return e.shape === 'point' || !e.shape ? 0 : 0.5 * (+e.sizeArcmin || 0) / 60; }
   /** Texture pair holding the PSF of spectrum k as seen through emitter e's shape. */
   Engine.prototype._emitterSource = function (e, k, sh) {
@@ -5302,7 +5963,12 @@ void main() {
     if (this.lost) throw new Error('EyeSim.Engine: WebGL context lost.');
     maxN = maxN || 256;
     this._finishNow();
+    this.targetAsked = this.jobsDone | 0;
     const G = this.G, sh = this.shown;
+    if (sh && sh.dF[0] !== 0) {                         // a picture none of whose depth groups lies in the target plane:
+      this._invalidate('sim');                          // that plane is computed as well from now on (the job restarts);
+      return { n: 0, fovDeg: 0, xyz: new Float32Array(0), centerPx: [0, 0] };    // nothing to give until it is done
+    }
     if (!sh) return { n: 0, fovDeg: 0, xyz: new Float32Array(0), centerPx: [0, 0] };
     let t = sh.set.tex[0], n = sh.set.M;
     const temps = [], hp = G.program('half', () => HALF_FS), M = n;
@@ -5325,12 +5991,14 @@ void main() {
     if (this._ro) this._ro.disconnect();
     if (!this.lost) {
       for (const N of Array.from(this.fftRes.keys())) this._freeFFT(N);
-      for (const n of ['preview', 'full']) { this._freeAcc(n); this.G.free(this.cum[n]); }
+      for (const n of Object.keys(this.acc)) this._freeAcc(n);
+      for (const n of ['preview', 'full']) this.G.free(this.cum[n]);
       this.G.free(this.edgeTex); for (const t of this.kernTex.values()) this.G.free(t);
       for (const t of [this.eyeGL.iris, this.eyeGL.amp, this.eyeGL.opdRaw, this.eyeGL.opd2, this.eyeGL.opdMid, this.veilGL.tex, this.sceneTex && this.sceneTex.wave, this.sceneTex && this.sceneTex.veil]) this.G.free(t);
       if (this.conv) for (const t of [this.conv.ker, this.conv.a, this.conv.b].concat(...this.conv.out.map((o) => [o.tex, o.half]))) this.G.free(t);
       if (this.luts) for (const t of this.luts.values()) this.G.free(t);
-      this.G.free(this.fineGL.fine); this.G.free(this.fineGL.mid); this.G.free(this.statGL.tex); this._freePercept();
+      this.G.free(this.fineGL.fine); this.G.free(this.fineGL.mid); this.G.free(this.statGL.tex); this._freePercept(); this._freePictures();
+      if (this.sceneTex) this.G.free(this.sceneTex.cover);
       for (const pr of this.G.progs.values()) this.gl.deleteProgram(pr.p);
     }
     this.canvas.removeEventListener('webglcontextlost', this._onLost, false);
@@ -5460,6 +6128,10 @@ void main() {
   let flushQueued = false;
   const anim = { running: false, time: 0, last: 0, lastCompute: 0 };
   const hover = { active: false, x: 0, y: 0 };
+  // Picture scenes: what lies under a point (hit-tested on small rasters of the layers) and the last point
+  // the user clicked to focus on.
+  const picHits = new WeakMap();
+  let focusMark = null;
   const pupil = { amp: null, opd: null, ampVer: undefined, opdVer: undefined, src: null, queued: false, last: 0, imgA: null, imgP: null, lut: null };
   const psf = { profile: null, veil: null, stale: false, geom: null, idx: -1, queued: false };
   const spec = { model: null, geom: null, idx: -1, queued: false, lut: null };
@@ -5577,7 +6249,7 @@ void main() {
     const L = NS.Light || {};
     const opts = (list) => (Array.isArray(list) ? list : []).filter((x) => x && x.id != null)
       .map((x) => ({ value: x.id, label: x.label || String(x.id), description: x.description || '' }));
-    const scenes = opts(L.SCENES), spectra = opts(L.SPECTRA);
+    const scenes = opts(L.SCENES), spectra = opts((Array.isArray(L.SPECTRA) ? L.SPECTRA : []).filter((x) => x && !x.hidden));   // hidden = a scene's own primaries
     // Light.DEFAULTS names the scene and spectrum shown on first load and after Reset.
     const LD = L.DEFAULTS || {}, dflt = (list, id) => (list.some((o) => o.value === id) ? id : list[0].value);
     const ex = (list, key) => (Array.isArray(list) ? list : []).filter((x) => x && isNum(x[key]) && x[key] > 0).map((x) => ({ label: x.label || '', value: x[key] }));
@@ -5594,7 +6266,7 @@ void main() {
       if (m0 && isNum(m0.distanceM) && m0.distanceM > 0) { distSpec.default = coerce(distSpec, m0.distanceM); eyeDefaults[distSpec.id] = distSpec.default; }
     }
     srcSpecs = [
-      scenes.length && { id: 'scene', key: 'scene', label: 'Scene', type: 'select', options: scenes, default: dflt(scenes, LD.sceneId), wide: true, apply: (v) => { applySceneHints(v); sc(); },
+      scenes.length && { id: 'scene', key: 'scene', label: 'Scene', type: 'select', options: scenes, default: dflt(scenes, LD.sceneId), wide: true, apply: (v) => { applySceneHints(v); expo.awaitLum = true; sc(); },
         help: 'Arrangement of emitters in the visual field.' },
       spectra.length && { id: 'spectrum', key: 'spec', label: 'Spectrum', type: 'select', options: spectra, default: dflt(spectra, LD.spectrumId), wide: true, apply: sc,
         help: 'Spectral power distribution of the source. The image is integrated over it, wavelength by wavelength.' },
@@ -5940,6 +6612,7 @@ void main() {
   /** The distance moved: the same lamp subtends 1/d and delivers 1/d². Scenes at infinity (a star) are left alone. */
   function applyDistance() {
     const d = distSpec ? S.eye[distSpec.id] : NaN, m = sceneMeta(S.src.scene);
+    if (m && m.picture) { invalidate('scene'); return; }          // a picture: the distance is where the eye looks, nothing is rescaled
     if (!(d > 0) || !m || !(m.distanceM > 0)) return;
     const put = (sid, v) => { const x = srcSpecs.find((q) => q.id === sid); if (!x || !(v > 0)) return; const c = coerce(x, v); S.src[sid] = c; if (controls.src[sid]) controls.src[sid].set(c); };
     put('sizeArcmin', phys.size / d); put('lux', phys.lux / (d * d));
@@ -6161,7 +6834,7 @@ void main() {
       invalidate('display');
     }
     if (distSpec) {                                        // the distance this set-up assumes; a star is at infinity
-      const d = coerce(distSpec, m.distanceM > 0 ? m.distanceM : distSpec.max);
+      const d = coerce(distSpec, m.distanceM > 0 ? m.distanceM : m.focusM > 0 ? m.focusM : distSpec.max);   // a picture: where the eye looks
       S.eye[distSpec.id] = d;
       if (controls.eye[distSpec.id]) controls.eye[distSpec.id].set(d);
       invalidate('eye');
@@ -6185,7 +6858,7 @@ void main() {
       // The scene says whether it uses the picker; only without that hint fall back to guessing
       // (a guess fails when a fixed-spectrum scene happens to contain the selected spectrum).
       const own = meta && typeof meta.usesSpectrum === 'boolean' ? !meta.usesSpectrum : sc.spectrumIds.indexOf(S.src.spectrum) < 0;
-      const names = sc.spectrumIds.map((id) => { const o = c.spec.options.find((x) => x.value === id); return o ? o.label : id; });
+      const names = sc.spectrumIds.map((id) => { const o = c.spec.options.find((x) => x.value === id) || (L.SPECTRA || []).find((x) => x && x.id === id); return o ? o.label : id; });
       c.setNote(own ? 'This scene brings its own ' + (names.length > 1 ? 'spectra' : 'spectrum') + ': ' + names.join(', ') + '.' : '');
       c.setDisabled(own);
     }
@@ -6244,6 +6917,8 @@ void main() {
   function exposureWanted(lum) {
     const tm = S.view.tonemap, ph = physicalExposure();
     const p90 = Math.max(lum.p90, 1e-30), p99 = Math.max(isNum(lum.p99) ? lum.p99 : lum.max, p90);
+    // A picture in 'eye-v3' is shown display-referred by the engine (its own white = display white): nothing to fit.
+    if (tm === 'eye-v3' && scene && scene.image) return { need: Infinity, fit: 1 };
     if (tm === 'eye-v1' || tm === 'eye-v3') {                          // global curves: same fit rule
       const t = clamp(Math.log(lum.max / p99 / FIT_PEAK_FLAT) / Math.log(FIT_PEAK_SHARP / FIT_PEAK_FLAT), 0, 1);   // 0 flat-topped … 1 peaked
       const f = Math.min(FIT_P90 / p90, (FIT_P99_FLAT * Math.pow(FIT_P99 / FIT_P99_FLAT, t)) / p99) / ph;
@@ -6347,6 +7022,9 @@ void main() {
     lastStatus = { phase: st.phase, anchorsDone: st.anchorsDone, anchorsTotal: st.anchorsTotal, anchorsPlanned: st.anchorsPlanned, gridN: st.gridN, fovDeg: st.fovDeg, ms: st.ms,
       lum: st.lum && typeof st.lum === 'object' ? { p50: +st.lum.p50, p90: +st.lum.p90, p99: +st.lum.p99, max: +st.lum.max } : null,
       warnings: Array.isArray(st.warnings) ? st.warnings.slice() : [] };
+    // A new scene: the exposure in force was fitted to the old one. Jump to the new fit on the first
+    // statistics of the new picture instead of easing there (which showed as a flash).
+    if (expo.awaitLum && lastStatus.lum && !(prev && prev.lum && prev.lum.p90 === lastStatus.lum.p90 && prev.lum.max === lastStatus.lum.max)) { expo.awaitLum = false; kickExposure(true); }
     const t = now();
     statusJobStart = isNum(st.ms) ? t - st.ms : 0;
     if (st.phase === 'done') { if (!prev || prev.phase !== 'done' || psf.stale) queuePsfRead(); }
@@ -6408,7 +7086,7 @@ void main() {
     else if (eng && st && S.view.exposure === 'fit' && !imageLum()) { text = 'Fit image needs image statistics from the engine (status.lum); showing the adapted-eye exposure.'; warn = true; }
     else if (anim.running) text = 'Animating the time-varying parts of this eye. Switch off Animate (View) to freeze the moment and refine it fully.';
     else if (eyeState && eyeState.animated && !S.view.animate) text = 'Frozen: this eye has time-varying structure. Switch on Animate (View) to play it.';
-    else text = eng ? 'Scroll over the image to zoom (double-click resets)  ·  hover to measure angles' : '';
+    else text = eng ? 'Scroll over the image to zoom (double-click resets)  ·  hover to measure angles' + (scene && scene.image ? '  ·  click to focus at that depth' : '') : '';
     els.stNote.textContent = text;
     els.stNote.title = text;
     els.stNote.classList.toggle('warn', warn);
@@ -6488,6 +7166,23 @@ void main() {
         g.beginPath(); g.arc(mid, mid, r, 0, TAU); g.stroke();
       }
     }
+    // where the user clicked to focus (picture scenes), for as long as the eye is still looking there
+    if (focusMark && !(scene && scene.image && distSpec && same(distSpec, S.eye[distSpec.id], focusMark.distance))) focusMark = null;
+    if (focusMark) {
+      const fx = mid + focusMark.xDeg * pxPerDeg, fy = mid - focusMark.yDeg * pxPerDeg, h = 11 * k, c = 4 * k;
+      const path = () => { g.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(fx + sx * h, fy + sy * (h - c)); g.lineTo(fx + sx * h, fy + sy * h); g.lineTo(fx + sx * (h - c), fy + sy * h); } };
+      g.lineCap = 'butt'; g.lineJoin = 'miter';
+      g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = lw + 2 * k; path(); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = lw; path(); g.stroke();
+      const text = focusMark.label + ' · ' + fmtDistance(focusMark.distance);
+      g.font = Math.round(11 * k) + 'px ' + FONT; g.textAlign = 'center';
+      // label below the bracket, or above it near the bottom edge; kept inside the picture sideways
+      const below = fy + h + 20 * k < W, ty = below ? fy + h + 4 * k : fy - h - 4 * k, half = g.measureText(text).width / 2 + 4 * k;
+      const tx = clamp(fx, half, W - half);
+      g.textBaseline = below ? 'top' : 'bottom';
+      g.lineJoin = 'round'; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.lineWidth = 3 * k; g.strokeText(text, tx, ty);
+      g.fillStyle = 'rgba(255,255,255,0.92)'; g.fillText(text, tx, ty);
+    }
     if (S.view.scaleBar) {
       const len = bar * pxPerDeg, x0 = Math.round(14 * k), y0 = crisp(W - 14 * k), cap = 4 * k;
       const path = () => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + len, y0); g.moveTo(x0 + lw / 2, y0 - cap); g.lineTo(x0 + lw / 2, y0 + cap); g.moveTo(x0 + len - lw / 2, y0 - cap); g.lineTo(x0 + len - lw / 2, y0 + cap); };
@@ -6500,13 +7195,53 @@ void main() {
       g.fillStyle = 'rgba(200,205,214,0.85)'; g.fillText(barLabel(bar), x0, y0 - cap - 2 * k);
     }
   }
+  /** Picture scenes: the nearest layer drawn at (xDeg right, yDeg up) of the field -> { distanceM, label }, or null. */
+  function pictureAt(xDeg, yDeg) {
+    const img = scene && scene.image;
+    if (!img || !Array.isArray(img.layers) || !img.layers.length) return null;
+    const xu = 500 + (xDeg / img.widthDeg) * 1000, yu = 500 - (yDeg / img.heightDeg) * 1000;
+    if (!(xu >= 0 && xu < 1000 && yu >= 0 && yu < 1000)) return null;
+    let hits = picHits.get(img.layers);
+    if (!hits) {
+      const n = 500;
+      hits = img.layers.map((l) => {
+        const c = doc.createElement('canvas'); c.width = c.height = n;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.setTransform(n / 1000, 0, 0, n / 1000, 0, 0);
+        try { l.draw(g); } catch (e) { report('Scene picture', e); }
+        return g.getImageData(0, 0, n, n).data;
+      });
+      hits.n = n;
+      picHits.set(img.layers, hits);
+    }
+    const px = Math.min(hits.n - 1, Math.floor((xu * hits.n) / 1000)), py = Math.min(hits.n - 1, Math.floor((yu * hits.n) / 1000));
+    for (let i = img.layers.length - 1; i >= 0; i--) {              // near -> far: the first thing the line of sight meets
+      if (hits[i][(py * hits.n + px) * 4 + 3] < 128) continue;
+      const l = img.layers[i], a = typeof l.at === 'function' ? l.at(xu, yu) : null;
+      return { distanceM: a && a.distanceM > 0 ? a.distanceM : l.distanceM, label: (a && a.label) || l.label || String(l.id) };
+    }
+    return null;
+  }
+  const fmtDistance = (d) => (!isFinite(d) ? 'far away' : d >= 100 ? Math.round(d) + ' m' : d >= 10 ? (+d.toPrecision(2)) + ' m' : (+d.toPrecision(2)) + ' m');
+  /** Look at whatever is drawn under the pointer: the source distance becomes its distance. */
+  function focusAtPointer() {
+    if (!distSpec || series.running || !hover.active) return;
+    const k = S.view.fovDeg / Math.max(1, cssSide), xDeg = hover.x * k, yDeg = hover.y * k, hit = pictureAt(xDeg, yDeg);
+    if (!hit) return;
+    const d = setValue('eye', distSpec.id, isFinite(hit.distanceM) ? +hit.distanceM.toPrecision(3) : distSpec.max);
+    focusMark = { xDeg, yDeg, distance: d, label: hit.label };
+    drawOverlay();
+  }
   function updateHover() {
     const box = els.hover;
     if (!hover.active || !eng) { box.hidden = true; return; }
     const scale = S.view.fovDeg / Math.max(1, cssSide);
     const x = hover.x * scale, y = hover.y * scale, r = Math.hypot(x, y);
     const sg = (v) => (Math.abs(v) < scale / 2 ? '0' : (v < 0 ? '−' : '+') + fmtAngle(Math.abs(v)));
-    box.textContent = fmtAngle(r) + ' from centre' + (r >= 1 / 60 && r < 1 ? '  (' + fmtSig(r, 3) + '°)' : '') + '   ·   x ' + sg(x) + '   y ' + sg(y);
+    const hit = pictureAt(x, y);
+    els.sim.style.cursor = hit ? 'pointer' : '';
+    box.textContent = fmtAngle(r) + ' from centre' + (r >= 1 / 60 && r < 1 ? '  (' + fmtSig(r, 3) + '°)' : '') + '   ·   x ' + sg(x) + '   y ' + sg(y) +
+      (hit ? '   ·   ' + hit.label + ', ' + fmtDistance(hit.distanceM) + ' — click to focus' : '');
     box.hidden = false;
   }
 
@@ -7252,6 +7987,7 @@ void main() {
     sim.addEventListener('pointerdown', move);
     sim.addEventListener('pointerleave', () => { hover.active = false; updateHover(); drawOverlay(); });
     sim.addEventListener('dblclick', () => setFov(FOV_DEFAULT));
+    sim.addEventListener('click', (e) => { move(e); guard('Focus', focusAtPointer); });
     sim.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === '+' || e.key === '=') setFov(S.view.fovDeg / 1.25);
