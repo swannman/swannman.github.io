@@ -206,6 +206,7 @@
   .sel:hover { border-color: var(--ink-3); }
   .row-select { grid-template-columns: auto minmax(0, 1fr); }
   .row-select .sel { justify-self: end; max-width: 206px; }
+  .block .row-select:not(.wide) .sel { width: min(250px, 100%); max-width: 250px; }   /* Scene and Eye pickers: same width, room for their names */
   .row-select.wide { grid-template-columns: minmax(0, 1fr); }
   .row-select.wide .sel { justify-self: stretch; max-width: none; width: 100%; }
   .picks { grid-column: 1 / -1; width: 100%; color: var(--ink-2); background-color: transparent; border-color: var(--line); font-size: 11.5px; padding-top: 2px; padding-bottom: 2px; }
@@ -756,8 +757,9 @@
   PARAM_BY_ID.pupilDiameter.enabledWhen = { pupilMode: 'manual' };
 
   const PRESETS = [
-    { id: 'typical', label: 'Typical adult at night', description: '35-year-old emmetrope, 6 mm pupil: a small irregular star with a few arcminutes of rays, a corona of fine needles and a faint 3° halo.', values: {} },
-    { id: 'young', label: 'Young emmetrope at night', description: '22 years, 7 mm dark-adapted pupil: clear media, a simple suture star and noticeable spherical-aberration night myopia.', values: { age: 22, pupilDiameter: 7.0 } },
+    { id: 'typical', label: 'Typical adult at night', description: '35-year-old who needs no glasses, 6 mm pupil: a small irregular star with a few arcminutes of rays, a corona of fine needles and a faint 3° halo.', values: {} },
+    { id: 'young', label: 'Young adult at night', description: '22-year-old who needs no glasses, 7 mm dark-adapted pupil: clear media, a simple suture star and noticeable spherical-aberration night myopia.', values: { age: 22, pupilDiameter: 7.0 } },
+    { id: 'dim', label: 'Typical adult in dim light', description: '35-year-old who needs no glasses, on a lit street or in a dim room, 5 mm pupil (Watson & Yellott give 5.1 mm at 1 cd/m²): between the night and daytime eyes.', values: { pupilDiameter: 5.0 } },
     { id: 'daytime', label: 'Small daytime pupil', description: '3 mm pupil: nearly diffraction-limited, aberrations and lens structure are stopped down.', values: { pupilDiameter: 3.0 } },
     { id: 'ideal', label: 'Ideal diffraction-limited eye', description: 'No aberrations, structure or scatter — the Airy pattern of a perfect 6 mm aperture, for reference.', values: { hoaScale: 0, lcaScale: 0, sceRho: 0, lensSutures: 0, lensFibres: 0, lensScatter: 0, corneaScatter: 0, pupilIrregularity: 0, timeSinceBlink: 2, pigment: 'black' } },
     { id: 'myopia', label: 'Uncorrected mild myopia', description: '−1.5 D without glasses: every light becomes a disc that images the pupil, with the lens structure visible inside it.', values: { sphere: -1.5, age: 28, pupilDiameter: 6.5 } },
@@ -2119,6 +2121,14 @@
 
   NS.EyeModel = {
     GROUPS, PARAMS, PRESETS, defaults, compute,
+    // What the light a scene is seen in does to the eye. presetId: the plain eye for that light;
+    // values: for an eye that is not one of those plain eyes, what to change so that its own pupil
+    // follows the light (and its age) while everything else about it stays.
+    LIGHTING: {
+      night: { presetId: 'typical', values: { pupilMode: 'night' } },
+      dim: { presetId: 'dim', values: { pupilMode: 'street' } },
+      day: { presetId: 'daytime', values: { pupilMode: 'day' } },
+    },
     DEFAULT_PRESET_ID: 'daytime',   // the preset the app starts from and resets to (defaults() itself is the 'typical' eye)
     // helpers
     pupilFromLuminance, accommodationAmplitude, lcaDiopters, mediaDensity, cieGlare,
@@ -2613,51 +2623,60 @@
     { id: 'point', label: 'Point source',
       description: 'A single unresolved point: the image is the eye\'s point-spread function itself. Set up as a small 10 mcd indicator LED 1 m away in a dark room.',
       usesSize: false, defaultSizeArcmin: 0, sizeLabel: null,
-      distanceM: 1, suggest: { lux: 0.01, backgroundCdM2: 0.01, fovDeg: 2 },
+      distanceM: 1, defaultSpectrumId: 'led-red', suggest: { lux: 0.01, backgroundCdM2: 0.01, fovDeg: 2, light: 'day' },
       build: () => [E('user', 'point', 0, 0, 0, 0, 0, 1)] },
+    // A picture scene: no emitters, a layered drawing instead (CONTRACT amendment 15). The distance
+    // slider is where the eye is looking; other depths are out of focus by the difference in dioptres.
+    { id: 'farmhouse', label: 'Farmhouse across a field (3-D)',
+      description: 'A daylight view over a picket gate you are leaning on (1.2 m away) and down a fenced track to a farmhouse 250 m away, 12 degrees across. Source distance is where you look: at 250 m the gate is 0.8 dioptre out of focus, at 1.2 m the farmhouse is. Set up for a bright overcast day.',
+      usesSize: false, defaultSizeArcmin: 0, sizeLabel: null, usesSpectrum: false,
+      distanceM: null, focusM: FARM.focusM,
+      suggest: { lux: 60, backgroundCdM2: 1000, fovDeg: 9, light: 'day' },
+      picture: FARM,
+      build: () => [] },
     { id: 'die', label: 'LED die (disc)',
       description: 'A uniformly bright disc of adjustable angular diameter (a 3 mm LED at 5 m subtends 2 arcmin). Set up as a 0.1 cd indicator LED seen across a dark room.',
       usesSize: true, defaultSizeArcmin: 2, sizeLabel: 'Diameter',
-      distanceM: 5, suggest: { lux: 0.004, backgroundCdM2: 0.1, fovDeg: 1 },
+      distanceM: 5, defaultSpectrumId: 'led-cool', suggest: { lux: 0.004, backgroundCdM2: 0.1, fovDeg: 1, light: 'night' },
       build: (s) => [dot('user', 0, 0, s, 1)] },
     { id: 'headlights', label: 'Halogen headlights (low beam)',
       description: 'Two lamps 1.4 m apart seen from 50 m (1.6 degrees apart); the size is each lamp\'s diameter (a 90 mm lens at 50 m is 6 arcmin). Set up as oncoming low beams (2 x 350 cd) on an unlit road.',
       usesSize: true, defaultSizeArcmin: 6, sizeLabel: 'Lamp diameter', defaultSpectrumId: 'halogen',
-      distanceM: 50, suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5 },
+      distanceM: 50, suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5, light: 'night' },
       build: (s, k) => [dot('user', -0.8 * k, 0, s, 0.5), dot('user', 0.8 * k, 0, s, 0.5)] },
     // LED low beams obey the same glare limit toward oncoming drivers as halogen (about 350 cd
     // per lamp), but from a smaller projector lens and with a bluer spectrum.
     { id: 'headlights-led', label: 'LED headlights (low beam)',
       description: 'Two LED projector low beams 1.4 m apart seen from 50 m (1.6 degrees apart); a 60 mm lens at 50 m is 4 arcmin. The same 2 x 350 cd toward an oncoming driver as halogen, from a smaller, brighter and bluer source. Set up on an unlit road.',
       usesSize: true, defaultSizeArcmin: 4, sizeLabel: 'Lamp diameter', defaultSpectrumId: 'led-headlamp',
-      distanceM: 50, suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5 },
+      distanceM: 50, suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5, light: 'night' },
       build: (s, k) => [dot('user', -0.8 * k, 0, s, 0.5), dot('user', 0.8 * k, 0, s, 0.5)] },
     // High beam: estimate of 25 000 cd per lamp toward a driver about 4 degrees off the beam
     // axis (lane offset at 50 m); on-axis peaks are several times higher. 2 x 25 000 / 50^2 = 20 lx.
     { id: 'high-beams-led', label: 'LED high beams',
       description: 'Two undipped LED high beams 1.4 m apart seen from 50 m: about 25 000 cd per lamp toward an oncoming driver gives 20 lux at the eye (the on-axis peak is several times higher). Set up on an unlit road; the glare floods the whole field.',
       usesSize: true, defaultSizeArcmin: 5, sizeLabel: 'Lamp diameter', defaultSpectrumId: 'led-headlamp',
-      distanceM: 50, suggest: { lux: 20, backgroundCdM2: 0.1, fovDeg: 8 },
+      distanceM: 50, suggest: { lux: 20, backgroundCdM2: 0.1, fovDeg: 8, light: 'night' },
       build: (s, k) => [dot('user', -0.8 * k, 0, s, 0.5), dot('user', 0.8 * k, 0, s, 0.5)] },
     { id: 'led-row', label: 'Row of LEDs',
       description: 'Seven equal LEDs in a horizontal row, 15 arcmin apart (a light bar or a string of indicator LEDs). Set up as seven 20 mcd indicator LEDs on equipment 3 m away in a dark room.',
       usesSize: true, defaultSizeArcmin: 3, sizeLabel: 'LED diameter',
-      distanceM: 3, suggest: { lux: 0.015, backgroundCdM2: 0.05, fovDeg: 3 },
+      distanceM: 3, defaultSpectrumId: 'led-green', suggest: { lux: 0.015, backgroundCdM2: 0.05, fovDeg: 3, light: 'night' },
       build: (s, k) => [-3, -2, -1, 0, 1, 2, 3].map((i) => dot('user', i * 0.25 * k, 0, s, 1 / 7)) },
     { id: 'ring', label: 'Ring light',
       description: 'A thin luminous ring (halo daytime-running light, ring flash); thickness is one tenth of the diameter. Set up as an 80 mm halo position lamp (50 cd) 14 m away on a lit street.',
       usesSize: true, defaultSizeArcmin: 20, sizeLabel: 'Ring diameter',
-      distanceM: 14, suggest: { lux: 0.25, backgroundCdM2: 1, fovDeg: 2 },
+      distanceM: 14, defaultSpectrumId: 'led-headlamp', suggest: { lux: 0.25, backgroundCdM2: 1, fovDeg: 2, light: 'dim' },
       build: (s) => [s > 0 ? E('user', 'ring', 0, 0, s, s / 10, 0, 1) : E('user', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'bar', label: 'Bar / filament',
       description: 'A straight luminous line 20 times longer than it is wide (lamp filament, LED strip, light tube). Set up as the filament of a clear 40 W bulb 6 m away in a dim room.',
       usesSize: true, defaultSizeArcmin: 12, sizeLabel: 'Length', defaultSpectrumId: 'incandescent',
-      distanceM: 6, suggest: { lux: 1, backgroundCdM2: 5, fovDeg: 2 },
+      distanceM: 6, suggest: { lux: 1, backgroundCdM2: 5, fovDeg: 2, light: 'dim' },
       build: (s) => [s > 0 ? E('user', 'bar', 0, 0, s, s / 20, 0, 1) : E('user', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'rgb-trio', label: 'RGB LED trio',
       description: 'Separate red, green and blue dies in a triangle (pitch 3 die diameters), balanced to give white when fused — each colour is focused differently by the eye. Set up as one white pixel of a 10 mm-pitch LED video wall seen from 7.6 m at night.',
       usesSize: true, defaultSizeArcmin: 1.5, sizeLabel: 'Die diameter', usesSpectrum: false,
-      distanceM: 7.6, suggest: { lux: 0.01, backgroundCdM2: 0.1, fovDeg: 0.5 },
+      distanceM: 7.6, suggest: { lux: 0.01, backgroundCdM2: 0.1, fovDeg: 0.5, light: 'night' },
       build: (s) => {
         const r = (3 * Math.max(s, 0.5) / 60) / Math.sqrt(3); // circumradius of the triangle, deg
         const p = (deg) => [r * Math.cos(deg * Math.PI / 180), r * Math.sin(deg * Math.PI / 180)];
@@ -2667,7 +2686,7 @@
     { id: 'traffic-signal', label: 'Traffic signal (all three lit)',
       description: 'Red, amber and green signal lamps stacked vertically, all lit at once for comparison (never the case on the road); 200 mm lenses at 50 m are 14 arcmin. Intensities in the ITE ratio 365 : 910 : 475 cd. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      distanceM: 50, suggest: { lux: 0.7, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.7, backgroundCdM2: 1, fovDeg: 3, light: 'dim' },
       build: (s) => {
         const pitch = 1.6 * Math.max(s, 1) / 60;
         return [dot('led-red', 0, pitch, s, 365), dot('led-amber', 0, 0, s, 910), dot('led-signal-green', 0, -pitch, s, 475)];
@@ -2677,36 +2696,27 @@
     { id: 'traffic-green', label: 'Traffic signal (green lit)',
       description: 'A single green signal lamp, centred as when you look at it; a 200 mm lens at 50 m is 14 arcmin and 475 cd gives 0.19 lux at the eye. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      distanceM: 50, suggest: { lux: 0.19, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.19, backgroundCdM2: 1, fovDeg: 3, light: 'dim' },
       build: (s) => [dot('led-signal-green', 0, 0, s, 1)] },
     { id: 'traffic-amber', label: 'Traffic signal (amber lit)',
       description: 'A single amber signal lamp, centred; a 200 mm lens at 50 m is 14 arcmin and 910 cd gives 0.36 lux at the eye. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      distanceM: 50, suggest: { lux: 0.36, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.36, backgroundCdM2: 1, fovDeg: 3, light: 'dim' },
       build: (s) => [dot('led-amber', 0, 0, s, 1)] },
     { id: 'traffic-red', label: 'Traffic signal (red lit)',
       description: 'A single red signal lamp, centred; a 200 mm lens at 50 m is 14 arcmin and 365 cd gives 0.15 lux at the eye. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      distanceM: 50, suggest: { lux: 0.15, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.15, backgroundCdM2: 1, fovDeg: 3, light: 'dim' },
       build: (s) => [dot('led-red', 0, 0, s, 1)] },
-    // A picture scene: no emitters, a layered drawing instead (CONTRACT amendment 15). The distance
-    // slider is where the eye is looking; other depths are out of focus by the difference in dioptres.
-    { id: 'farmhouse', label: 'Farmhouse across a field (3-D picture)',
-      description: 'A daylight view over a picket gate you are leaning on (1.2 m away) and down a fenced track to a farmhouse 250 m away, 12 degrees across. Source distance is where you look: at 250 m the gate is 0.8 dioptre out of focus, at 1.2 m the farmhouse is. Set up for a bright overcast day.',
-      usesSize: false, defaultSizeArcmin: 0, sizeLabel: null, usesSpectrum: false,
-      distanceM: null, focusM: FARM.focusM,
-      suggest: { lux: 60, backgroundCdM2: 1000, fovDeg: 9 },
-      picture: FARM,
-      build: () => [] },
     { id: 'star', label: 'Star (Sirius)',
       description: 'A point source with the spectrum of a hot A-type star. Sirius gives 8e-6 lux; atmospheric twinkling is not modelled. Set up against a clear moonless sky.',
       usesSize: false, defaultSizeArcmin: 0, sizeLabel: null, usesSpectrum: false,
-      distanceM: null, suggest: { lux: 0.0000082, backgroundCdM2: 0.0003, fovDeg: 1 },
+      distanceM: null, suggest: { lux: 0.0000082, backgroundCdM2: 0.0003, fovDeg: 1, light: 'night' },
       build: () => [E('star-hot', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'streetlamp', label: 'Sodium streetlamp',
       description: 'High-pressure sodium luminaire: a luminous opening three times wider than it is tall (0.45 m seen from 50 m is 30 arcmin). Set up as a 1250 cd luminaire 50 m away over a lit street.',
       usesSize: true, defaultSizeArcmin: 30, sizeLabel: 'Width', usesSpectrum: false,
-      distanceM: 50, suggest: { lux: 0.5, backgroundCdM2: 1, fovDeg: 4 },
+      distanceM: 50, suggest: { lux: 0.5, backgroundCdM2: 1, fovDeg: 4, light: 'dim' },
       build: (s) => [s > 0 ? E('hps', 'bar', 0, 0, s, s / 3, 0, 1) : E('hps', 'point', 0, 0, 0, 0, 0, 1)] },
   ];
 
@@ -6266,7 +6276,7 @@ void main() {
       if (m0 && isNum(m0.distanceM) && m0.distanceM > 0) { distSpec.default = coerce(distSpec, m0.distanceM); eyeDefaults[distSpec.id] = distSpec.default; }
     }
     srcSpecs = [
-      scenes.length && { id: 'scene', key: 'scene', label: 'Scene', type: 'select', options: scenes, default: dflt(scenes, LD.sceneId), wide: true, apply: (v) => { applySceneHints(v); expo.awaitLum = true; sc(); },
+      scenes.length && { id: 'scene', key: 'scene', label: 'Scene', type: 'select', options: scenes, default: dflt(scenes, LD.sceneId), apply: (v) => { applySceneHints(v); expo.awaitLum = true; sc(); },
         help: 'Arrangement of emitters in the visual field.' },
       spectra.length && { id: 'spectrum', key: 'spec', label: 'Spectrum', type: 'select', options: spectra, default: dflt(spectra, LD.spectrumId), wide: true, apply: sc,
         help: 'Spectral power distribution of the source. The image is integrated over it, wavelength by wavelength.' },
@@ -6461,14 +6471,10 @@ void main() {
       const prow = el('div', { class: 'row row-select' }, [el('div', { class: 'lblwrap' }, el('label', { class: 'lbl', for: id, text: 'Eye' })), ui.presetSel]);
       prow.dataset.help = 'Start from a ready-made eye. Every parameter can still be changed in the sections below.';
       ui.presetDesc = el('p', { class: 'desc' });
+      // the scene comes first, with the eye under it: choosing a scene sets the light, and with it the eye that sees it
+      const sceneSpec = srcSpecs.find((x) => x.id === 'scene');
+      if (sceneSpec) { const c = (controls.src.scene = buildControl(sceneSpec, (v) => onLocal('src', sceneSpec, v))); blk.append(c.el); }
       blk.append(prow, ui.presetDesc);
-      if (seedSpec) {
-        ui.randomBtn = el('button', { class: 'btn', type: 'button', text: 'New random eye' });
-        ui.randomBtn.dataset.help = 'Draw a new individual: same parameters, different random irregularities (' + (seedSpec.label || seedSpec.id) + ').';
-        ui.randomBtn.addEventListener('click', newRandomEye);
-        ui.seedHint = el('span', { class: 'hint' });
-        blk.append(el('div', { class: 'btnrow' }, [ui.randomBtn, ui.seedHint]));
-      }
       host.append(blk);
     }
 
@@ -6481,6 +6487,13 @@ void main() {
       if (stray.length) EMG.push({ id: '\u0000other', label: EMG.length ? 'Other' : 'Eye', help: '', stray: true });
       const toggleAll = el('button', { class: 'btn quiet', type: 'button', text: 'Expand all' });
       host.append(el('div', { class: 'heading' }, [el('span', { text: 'Eye parameters' }), toggleAll]));
+      if (seedSpec) {
+        ui.randomBtn = el('button', { class: 'btn', type: 'button', text: 'New random eye' });
+        ui.randomBtn.dataset.help = 'Draw a new individual: same parameters, different random irregularities (' + (seedSpec.label || seedSpec.id) + ').';
+        ui.randomBtn.addEventListener('click', newRandomEye);
+        ui.seedHint = el('span', { class: 'hint' });
+        host.append(el('div', { class: 'block' }, el('div', { class: 'btnrow' }, [ui.randomBtn, ui.seedHint])));
+      }
       for (const g of EMG) {
         const list = g.stray ? stray : eyeSpecs.filter((s) => s !== distSpec && String(s.group) === g.id);
         if (!list.length) continue;
@@ -6497,6 +6510,7 @@ void main() {
     // source
     const src = buildSection('source', 'Source', 'The light being looked at.', true);
     for (const s of srcSpecs) {
+      if (s.id === 'scene' && controls.src.scene) continue;   // shown at the top, under the eye
       if (s.id === 'sizeArcmin' && distSpec) {             // the distance sits with the source, above what it drives
         const cd = (controls.eye[distSpec.id] = buildControl(distSpec, (v, final) => onEyeParam(distSpec, v, final)));
         src.body.append(cd.el);
@@ -6626,14 +6640,36 @@ void main() {
     touch();
   }
   /** Replace all eye params by defaults + values (a preset, or null for plain defaults). */
-  function applyEyeValues(values, presetId) {
-    const keep = distSpec ? S.eye[distSpec.id] : undefined;
+  function applyEyeValues(values, presetId, keepSeed) {
+    const keep = distSpec ? S.eye[distSpec.id] : undefined, seed = keepSeed && seedSpec ? S.eye[seedSpec.id] : undefined;
     S.eye = values ? presetParams({ values }) : Object.assign({}, eyeDefaults);
     if (distSpec && keep !== undefined) S.eye[distSpec.id] = keep;   // an eye preset does not move the source
+    if (seed !== undefined) S.eye[seedSpec.id] = seed;               // the same individual, in different light
     S.preset = presetId || '';
     for (const id in controls.eye) controls.eye[id].set(S.eye[id]);
     eyeChangedBulk();
     touch();
+  }
+  /** The eye for the light a scene is seen in ('night' | 'dim' | 'day', EyeModel.LIGHTING). A plain eye (the
+   *  default, or the plain eye of another light) becomes the plain eye for this light; any other eye — a
+   *  pathology, a changed age or refraction — stays as it is and only has its pupil follow the light. */
+  function applySceneLighting(light) {
+    const EM = NS.EyeModel, LG = EM && EM.LIGHTING, t = LG && LG[light];
+    if (!t) return;
+    const byId = (id) => presets.find((p) => String(p.id) === String(id));
+    const plainEyes = Object.keys(LG).map((k) => byId(LG[k].presetId)).filter(Boolean), target = byId(t.presetId);
+    const sameEye = (a, b) => eyeSpecs.every((s) => s === distSpec || s === seedSpec || same(s, a[s.id], b[s.id]));
+    if (target && (sameEye(S.eye, eyeDefaults) || plainEyes.some((p) => sameEye(S.eye, presetParams(p))))) { applyEyeValues(target.values, String(target.id), true); return; }
+    let changed = false;
+    for (const id in (t.values || {})) {
+      const s = eyeSpecById[id];
+      if (!s) continue;
+      const v = coerce(s, t.values[id]);
+      if (same(s, S.eye[id], v)) continue;
+      S.eye[id] = v; changed = true;
+      if (controls.eye[id]) controls.eye[id].set(v);
+    }
+    if (changed) { eyeChangedBulk(); touch(); }
   }
   function newRandomEye() {
     if (!seedSpec) return;
@@ -6840,6 +6876,7 @@ void main() {
       invalidate('eye');
     }
     rememberSource();
+    if (m.suggest && m.suggest.light) guard('Scene lighting', () => applySceneLighting(m.suggest.light));
   }
 
   function updateScene() {
