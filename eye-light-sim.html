@@ -645,8 +645,10 @@
       'Uncorrected astigmatism in minus-cylinder spectacle convention. A point then images as a short line or an ellipse rather than a spot.'),
     R('axis', 'Cylinder axis', 'refraction', 0, 180, 1, 180, '°',
       'Axis of the minus cylinder exactly as written on a prescription (TABO notation: 0–180° counter-clockwise as the examiner faces the eye). 180 is with-the-rule astigmatism: the vertical meridian is the more myopic one and points smear vertically. The picture is drawn as the subject sees it, so an oblique axis appears mirrored: axis 45 smears along the subject\'s 45° diagonal.'),
-    R('sourceDistance', 'Source distance', 'refraction', 0.1, 100, 0.01, 100, 'm',
-      'Distance of the light source. 100 m is treated as optical infinity. Nearer sources need accommodation (1/distance dioptres).', { scale: 'log' }),
+    // role 'distance': the app shows this slider with the source, lets each scene set it, and
+    // rescales the source with it (angular size and spacing as 1/d, illuminance as 1/d^2).
+    R('sourceDistance', 'Source distance', 'refraction', 0.1, 1000, 0.01, 100, 'm',
+      'Distance from the observer to the light source. Moving it keeps the same lamp: its angular size and spacing change as 1/distance, the light reaching the eye as 1/distance², and nearer sources need accommodation (1/distance dioptres; 100 m and beyond is optical infinity).', { scale: 'log', role: 'distance' }),
     { id: 'accommodationMode', label: 'Accommodation', group: 'refraction', type: 'select', default: 'auto', unit: '', structural: false, scale: 'linear',
       options: [{ value: 'auto', label: 'Auto (focus on the source if able)' }, { value: 'manual', label: 'Manual (slider below)' }],
       help: 'Auto: the lens accommodates by what the source distance and any hyperopia demand, then trims the focus for the actual pupil (a small pupil needs a little more because it no longer sees the spherical aberration), all limited to the amplitude available at this age. It cannot relax below zero, so myopia — including the night myopia of a wide pupil — stays blurred. Manual: use the fixed accommodation value below; the wavefront then does not depend on the pupil at all.' },
@@ -2117,6 +2119,7 @@
 
   NS.EyeModel = {
     GROUPS, PARAMS, PRESETS, defaults, compute,
+    DEFAULT_PRESET_ID: 'daytime',   // the preset the app starts from and resets to (defaults() itself is the 'typical' eye)
     // helpers
     pupilFromLuminance, accommodationAmplitude, lcaDiopters, mediaDensity, cieGlare,
     /** Ensemble-mean PSF (sr^-1, 555 nm) of the explicit pupil-plane scatterers at thetaDeg (calibration aid). */
@@ -2488,53 +2491,53 @@
 
   const SCENE_DEFS = [
     { id: 'point', label: 'Point source',
-      description: 'A single unresolved point: the image is the eye\'s point-spread function itself. Set up as a 1 cd LED 10 m away on a moonlit night.',
+      description: 'A single unresolved point: the image is the eye\'s point-spread function itself. Set up as a small 10 mcd indicator LED 1 m away in a dark room.',
       usesSize: false, defaultSizeArcmin: 0, sizeLabel: null,
-      suggest: { lux: 0.01, backgroundCdM2: 0.01, fovDeg: 2 },
+      distanceM: 1, suggest: { lux: 0.01, backgroundCdM2: 0.01, fovDeg: 2 },
       build: () => [E('user', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'die', label: 'LED die (disc)',
       description: 'A uniformly bright disc of adjustable angular diameter (a 3 mm LED at 5 m subtends 2 arcmin). Set up as a 0.1 cd indicator LED seen across a dark room.',
       usesSize: true, defaultSizeArcmin: 2, sizeLabel: 'Diameter',
-      suggest: { lux: 0.004, backgroundCdM2: 0.1, fovDeg: 1 },
+      distanceM: 5, suggest: { lux: 0.004, backgroundCdM2: 0.1, fovDeg: 1 },
       build: (s) => [dot('user', 0, 0, s, 1)] },
     { id: 'headlights', label: 'Halogen headlights (low beam)',
       description: 'Two lamps 1.4 m apart seen from 50 m (1.6 degrees apart); the size is each lamp\'s diameter (a 90 mm lens at 50 m is 6 arcmin). Set up as oncoming low beams (2 x 350 cd) on an unlit road.',
       usesSize: true, defaultSizeArcmin: 6, sizeLabel: 'Lamp diameter', defaultSpectrumId: 'halogen',
-      suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5 },
-      build: (s) => [dot('user', -0.8, 0, s, 0.5), dot('user', 0.8, 0, s, 0.5)] },
+      distanceM: 50, suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5 },
+      build: (s, k) => [dot('user', -0.8 * k, 0, s, 0.5), dot('user', 0.8 * k, 0, s, 0.5)] },
     // LED low beams obey the same glare limit toward oncoming drivers as halogen (about 350 cd
     // per lamp), but from a smaller projector lens and with a bluer spectrum.
     { id: 'headlights-led', label: 'LED headlights (low beam)',
       description: 'Two LED projector low beams 1.4 m apart seen from 50 m (1.6 degrees apart); a 60 mm lens at 50 m is 4 arcmin. The same 2 x 350 cd toward an oncoming driver as halogen, from a smaller, brighter and bluer source. Set up on an unlit road.',
       usesSize: true, defaultSizeArcmin: 4, sizeLabel: 'Lamp diameter', defaultSpectrumId: 'led-headlamp',
-      suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5 },
-      build: (s) => [dot('user', -0.8, 0, s, 0.5), dot('user', 0.8, 0, s, 0.5)] },
+      distanceM: 50, suggest: { lux: 0.3, backgroundCdM2: 0.1, fovDeg: 5 },
+      build: (s, k) => [dot('user', -0.8 * k, 0, s, 0.5), dot('user', 0.8 * k, 0, s, 0.5)] },
     // High beam: estimate of 25 000 cd per lamp toward a driver about 4 degrees off the beam
     // axis (lane offset at 50 m); on-axis peaks are several times higher. 2 x 25 000 / 50^2 = 20 lx.
     { id: 'high-beams-led', label: 'LED high beams',
       description: 'Two undipped LED high beams 1.4 m apart seen from 50 m: about 25 000 cd per lamp toward an oncoming driver gives 20 lux at the eye (the on-axis peak is several times higher). Set up on an unlit road; the glare floods the whole field.',
       usesSize: true, defaultSizeArcmin: 5, sizeLabel: 'Lamp diameter', defaultSpectrumId: 'led-headlamp',
-      suggest: { lux: 20, backgroundCdM2: 0.1, fovDeg: 8 },
-      build: (s) => [dot('user', -0.8, 0, s, 0.5), dot('user', 0.8, 0, s, 0.5)] },
+      distanceM: 50, suggest: { lux: 20, backgroundCdM2: 0.1, fovDeg: 8 },
+      build: (s, k) => [dot('user', -0.8 * k, 0, s, 0.5), dot('user', 0.8 * k, 0, s, 0.5)] },
     { id: 'led-row', label: 'Row of LEDs',
       description: 'Seven equal LEDs in a horizontal row, 15 arcmin apart (a light bar or a string of indicator LEDs). Set up as seven 20 mcd indicator LEDs on equipment 3 m away in a dark room.',
       usesSize: true, defaultSizeArcmin: 3, sizeLabel: 'LED diameter',
-      suggest: { lux: 0.015, backgroundCdM2: 0.05, fovDeg: 3 },
-      build: (s) => [-3, -2, -1, 0, 1, 2, 3].map((k) => dot('user', k * 0.25, 0, s, 1 / 7)) },
+      distanceM: 3, suggest: { lux: 0.015, backgroundCdM2: 0.05, fovDeg: 3 },
+      build: (s, k) => [-3, -2, -1, 0, 1, 2, 3].map((i) => dot('user', i * 0.25 * k, 0, s, 1 / 7)) },
     { id: 'ring', label: 'Ring light',
       description: 'A thin luminous ring (halo daytime-running light, ring flash); thickness is one tenth of the diameter. Set up as an 80 mm halo position lamp (50 cd) 14 m away on a lit street.',
       usesSize: true, defaultSizeArcmin: 20, sizeLabel: 'Ring diameter',
-      suggest: { lux: 0.25, backgroundCdM2: 1, fovDeg: 2 },
+      distanceM: 14, suggest: { lux: 0.25, backgroundCdM2: 1, fovDeg: 2 },
       build: (s) => [s > 0 ? E('user', 'ring', 0, 0, s, s / 10, 0, 1) : E('user', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'bar', label: 'Bar / filament',
       description: 'A straight luminous line 20 times longer than it is wide (lamp filament, LED strip, light tube). Set up as the filament of a clear 40 W bulb 6 m away in a dim room.',
       usesSize: true, defaultSizeArcmin: 12, sizeLabel: 'Length', defaultSpectrumId: 'incandescent',
-      suggest: { lux: 1, backgroundCdM2: 5, fovDeg: 2 },
+      distanceM: 6, suggest: { lux: 1, backgroundCdM2: 5, fovDeg: 2 },
       build: (s) => [s > 0 ? E('user', 'bar', 0, 0, s, s / 20, 0, 1) : E('user', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'rgb-trio', label: 'RGB LED trio',
       description: 'Separate red, green and blue dies in a triangle (pitch 3 die diameters), balanced to give white when fused — each colour is focused differently by the eye. Set up as one white pixel of a 10 mm-pitch LED video wall seen from 7.6 m at night.',
       usesSize: true, defaultSizeArcmin: 1.5, sizeLabel: 'Die diameter', usesSpectrum: false,
-      suggest: { lux: 0.01, backgroundCdM2: 0.1, fovDeg: 0.5 },
+      distanceM: 7.6, suggest: { lux: 0.01, backgroundCdM2: 0.1, fovDeg: 0.5 },
       build: (s) => {
         const r = (3 * Math.max(s, 0.5) / 60) / Math.sqrt(3); // circumradius of the triangle, deg
         const p = (deg) => [r * Math.cos(deg * Math.PI / 180), r * Math.sin(deg * Math.PI / 180)];
@@ -2544,7 +2547,7 @@
     { id: 'traffic-signal', label: 'Traffic signal (all three lit)',
       description: 'Red, amber and green signal lamps stacked vertically, all lit at once for comparison (never the case on the road); 200 mm lenses at 50 m are 14 arcmin. Intensities in the ITE ratio 365 : 910 : 475 cd. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      suggest: { lux: 0.7, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.7, backgroundCdM2: 1, fovDeg: 3 },
       build: (s) => {
         const pitch = 1.6 * Math.max(s, 1) / 60;
         return [dot('led-red', 0, pitch, s, 365), dot('led-amber', 0, 0, s, 910), dot('led-signal-green', 0, -pitch, s, 475)];
@@ -2554,27 +2557,27 @@
     { id: 'traffic-green', label: 'Traffic signal (green lit)',
       description: 'A single green signal lamp, centred as when you look at it; a 200 mm lens at 50 m is 14 arcmin and 475 cd gives 0.19 lux at the eye. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      suggest: { lux: 0.19, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.19, backgroundCdM2: 1, fovDeg: 3 },
       build: (s) => [dot('led-signal-green', 0, 0, s, 1)] },
     { id: 'traffic-amber', label: 'Traffic signal (amber lit)',
       description: 'A single amber signal lamp, centred; a 200 mm lens at 50 m is 14 arcmin and 910 cd gives 0.36 lux at the eye. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      suggest: { lux: 0.36, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.36, backgroundCdM2: 1, fovDeg: 3 },
       build: (s) => [dot('led-amber', 0, 0, s, 1)] },
     { id: 'traffic-red', label: 'Traffic signal (red lit)',
       description: 'A single red signal lamp, centred; a 200 mm lens at 50 m is 14 arcmin and 365 cd gives 0.15 lux at the eye. Set up at a lit intersection.',
       usesSize: true, defaultSizeArcmin: 14, sizeLabel: 'Lens diameter', usesSpectrum: false,
-      suggest: { lux: 0.15, backgroundCdM2: 1, fovDeg: 3 },
+      distanceM: 50, suggest: { lux: 0.15, backgroundCdM2: 1, fovDeg: 3 },
       build: (s) => [dot('led-red', 0, 0, s, 1)] },
     { id: 'star', label: 'Star (Sirius)',
       description: 'A point source with the spectrum of a hot A-type star. Sirius gives 8e-6 lux; atmospheric twinkling is not modelled. Set up against a clear moonless sky.',
       usesSize: false, defaultSizeArcmin: 0, sizeLabel: null, usesSpectrum: false,
-      suggest: { lux: 0.0000082, backgroundCdM2: 0.0003, fovDeg: 1 },
+      distanceM: null, suggest: { lux: 0.0000082, backgroundCdM2: 0.0003, fovDeg: 1 },
       build: () => [E('star-hot', 'point', 0, 0, 0, 0, 0, 1)] },
     { id: 'streetlamp', label: 'Sodium streetlamp',
       description: 'High-pressure sodium luminaire: a luminous opening three times wider than it is tall (0.45 m seen from 50 m is 30 arcmin). Set up as a 1250 cd luminaire 50 m away over a lit street.',
       usesSize: true, defaultSizeArcmin: 30, sizeLabel: 'Width', usesSpectrum: false,
-      suggest: { lux: 0.5, backgroundCdM2: 1, fovDeg: 4 },
+      distanceM: 50, suggest: { lux: 0.5, backgroundCdM2: 1, fovDeg: 4 },
       build: (s) => [s > 0 ? E('hps', 'bar', 0, 0, s, s / 3, 0, 1) : E('hps', 'point', 0, 0, 0, 0, 0, 1)] },
   ];
 
@@ -2584,10 +2587,11 @@
   };
   const SCENES = SCENE_DEFS.map((d) => ({
     id: d.id, label: d.label, description: d.description,
-    emitters: normalised(d.build(d.defaultSizeArcmin)),   // template at the default size; spectrum may be 'user'
+    emitters: normalised(d.build(d.defaultSizeArcmin, 1)),   // template at the default size; spectrum may be 'user'
     usesSize: d.usesSize, usesSpectrum: d.usesSpectrum !== false,
     defaultSizeArcmin: d.defaultSizeArcmin, sizeLabel: d.sizeLabel,
     defaultSpectrumId: d.defaultSpectrumId || null, suggest: d.suggest || null,
+    distanceM: d.distanceM > 0 ? d.distanceM : null,   // distance the set-up assumes; null = at infinity
   }));
   const SCENE_DEF_BY_ID = new Map(SCENE_DEFS.map((d) => [d.id, d]));
 
@@ -2602,7 +2606,10 @@
     if (opts.sizeArcmin == null || !isFinite(size)) size = def.defaultSizeArcmin;
     if (!def.usesSize || size < 0) size = def.usesSize ? 0 : def.defaultSizeArcmin;
 
-    const raw = normalised(def.build(size));
+    // The same lamps seen from opts.distanceM instead of the set-up distance: spacings scale as 1/distance
+    // (sizes and illuminance are the caller's sliders, which the app rescales the same way).
+    const k = def.distanceM > 0 && opts.distanceM > 0 ? def.distanceM / opts.distanceM : 1;
+    const raw = normalised(def.build(size, k));
     const spectrumIds = [];
     let extent = 0;
     const emitters = raw.map((e) => {
@@ -3920,6 +3927,13 @@ void main() {
 uniform sampler2D uSrc; uniform vec2 uDst;
 out vec4 o;
 void main() { o = textureLod(uSrc, gl_FragCoord.xy / uDst, 0.0); }`;
+  /* Composite divided by (Y + uY0). Blurring this and taking ratios gives a mean colour weighted by the
+   * compressed response Y/(Y + Y0) rather than by raw luminance; with raw weights a core thousands of
+   * times brighter than its surround floods its own colour over the whole blur footprint (a flat disc). */
+  const WCOMP_FS = HEAD + `
+uniform sampler2D uSrc; uniform float uY0;
+out vec4 o;
+void main() { vec4 c = texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0); o = c / (max(c.g, 0.0) + uY0); }`;
   /* One axis of a Gaussian blur (sampled kernel, radius uR, edge clamped). */
   const GAUSS_FS = HEAD + `
 uniform sampler2D uSrc; uniform ivec2 uDir; uniform ivec2 uSize; uniform float uSigma; uniform int uR;
@@ -3954,7 +3968,7 @@ uniform sampler2D uComp; uniform sampler2D uL0; uniform sampler2D uL1; uniform s
 uniform sampler2D uB2; uniform sampler2D uB4; uniform sampler2D uB5;
 uniform vec2 uCanvas; uniform float uPixRad; uniform vec2 uFix; uniform float uGain; uniform float uBgA; uniform float uMix;
 uniform int uAcuity; uniform mat3 uToRGB; uniform vec3 uWhite; uniform mat3 uToLMS; uniform mat3 uConeRGB; uniform vec3 uConeY;
-uniform float uFovea;
+uniform float uFovea; uniform float uAcuK;
 out vec4 o;
 vec3 oetf(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, 1e-12), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -3969,24 +3983,43 @@ void main() {
   float A = texture(uB5, uv).g, lgA = log(max(A, 1e-6)) * 0.4342945;
   float Y = texelFetch(uComp, p, 0).g;
   if (uAcuity == 1) {
-    float R = min(60.0, 17.25 * atan(1.4 * lgA + 0.35) + 25.72);
-    float q = clamp(log2(23.4 / max(R, 1.0) / 0.39), 0.0, 3.999), t = fract(q);
-    int k = int(q);
-    float a0 = k == 0 ? texture(uL0, uv).g : (k == 1 ? texture(uL1, uv).g : (k == 2 ? texture(uL2, uv).g : texture(uL3, uv).g));
-    float a1 = k == 0 ? texture(uL1, uv).g : (k == 1 ? texture(uL2, uv).g : (k == 2 ? texture(uL3, uv).g : texture(uL4, uv).g));
-    Y = mix(a0, a1, t);
+    // uAcuK scales the observer's resolution: 1 = the population curve (about 20/12.5 in bright light)
+    float R = min(60.0, uAcuK * (17.25 * atan(1.4 * lgA + 0.35) + 25.72));
+    // Blur level q: 0 at R = 60 c/deg (sigma 0.39'), +1 per halving of R; Y is the tent-weighted blend
+    // of the five blur levels around q. Written without int()/fract() on purpose: at the R = 60 cap
+    // the logarithm comes out a hair below zero on some GPUs (and the compiler may drop a clamp it
+    // considers redundant), which sent fract() to 1 or the level index to -1 — everything inside that
+    // contour, a disc around any bright source, was drawn at a different blur level with a crisp rim.
+    // Tent weights are continuous in q, so an error of 1e-7 changes the picture by 1e-7.
+    float q = log2(60.0 / clamp(R, 1.0, 60.0));
+    vec4 wq = max(vec4(0.0), 1.0 - abs(q - vec4(0.0, 1.0, 2.0, 3.0)));
+    float w4 = q >= 3.0 ? min(1.0, q - 3.0) : 0.0;
+    wq.x = q <= 1.0 ? max(wq.x, 1.0 - max(q, 0.0)) : wq.x;
+    Y = (wq.x * texture(uL0, uv).g + wq.y * texture(uL1, uv).g + wq.z * texture(uL2, uv).g
+       + wq.w * texture(uL3, uv).g + w4 * texture(uL4, uv).g) / max(wq.x + wq.y + wq.z + wq.w + w4, 1e-6);
   }
   float Yv = max(Y, 1e-30);
   vec4 c2 = texture(uB2, uv), c4 = texture(uB4, uv);
   float ecc = length((gl_FragCoord.xy - 0.5 * uCanvas) * uPixRad - uFix) * 57.29577951;
   float tt = clamp((ecc - 0.1) / 0.2, 0.0, 1.0), w = min(1.0, 1e-4 + tt * tt * (3.0 - 2.0 * tt));
   w = mix(1.0, w, uFovea);   // no source at fixation: the featureless veil there is filled in from its surround
-  float Xv = c2.r / max(c2.g, 1e-30) * Yv, Zv = (w * c4.b + (1.0 - w) * c4.a) / max(c4.g, 1e-30) * Yv;
+  // Colour resolution, in cone space: the red-green signal (L and M per unit luminance) comes from
+  // the 2' blur, the S-cone signal from the 4' blur, and inside the S-cone-free foveola S is that
+  // of the sources' mean colour. Working on X/Y and Z/Y instead splits blue light in two — X has a
+  // short-wavelength lobe — and painted the defocused blue of a white LED as a pink disc.
+  vec3 lm2 = uToLMS * c2.rgb;
+  float y2 = max(c2.g, 1e-30), y4 = max(c4.g, 1e-30);
+  float sAct = (uToLMS * c4.rgb).z / y4, sFill = (uToLMS * vec3(0.0, 0.0, c4.a)).z / y4;
+  vec3 back = inverse(uToLMS) * (Yv * vec3(lm2.x / y2, lm2.y / y2, mix(sFill, sAct, w)));
+  float Xv = back.x, Zv = back.z;
   float sat = clamp(0.767 + 0.3334 * lgA, 0.0, 1.0);
   Xv = Yv * uWhite.x + (Xv - Yv * uWhite.x) * sat; Zv = Yv * uWhite.z + (Zv - Yv * uWhite.z) * sat;
   vec3 rgb = uToRGB * vec3(Xv, Yv, Zv);
-  float mn = min(rgb.r, min(rgb.g, rgb.b));
-  if (mn < 0.0) rgb = Yv + (rgb - Yv) * (Yv / (Yv - mn));
+  // Gamut: k is the saturation relative to the sRGB boundary (1 on it, > 1 outside). A soft knee
+  // brings colours up to the boundary smoothly; a hard clip puts a visible edge wherever a
+  // saturated glow (a red LED's, say) fades into the range the display can show.
+  float mn = min(rgb.r, min(rgb.g, rgb.b)), k = (Yv - mn) / Yv;
+  if (k > 0.7) rgb = Yv + (rgb - Yv) * ((0.7 + 0.3 * (1.0 - exp(-(k - 0.7) / 0.3))) / k);
   float sg = exp((1.0 - uMix) * log(semi(uBgA)) + uMix * log(semi(max(A, uBgA))));
   float yn = pow(Yv * uGain / sg, 0.73), yp = yn / (yn + 1.0);
   rgb *= yp / Yv;                                              // chromaticity kept, luminance Y'
@@ -4004,9 +4037,13 @@ void main() {
   // gives way toward the cone-saturation colour (grey for white light, as before); light that
   // leaves one class dark (a red, amber or green signal) keeps its colour at the display's
   // maximum instead — it must not turn pink, and it reaches orange only through the mix above.
+  float wh = min(lms.x, min(lms.y, lms.z)) / max(max(lms.x, max(lms.y, lms.z)), 1e-30);
+  // A narrow-band light approaches the display's maximum through a soft shoulder instead of a hard
+  // clip: a hard clip leaves a flat disc with a visible edge around a bright red or green source.
+  float mx = max(rgb.r, max(rgb.g, rgb.b));
+  if (mx > 0.5) rgb *= mix(1.0, (0.5 + 0.5 * (1.0 - exp(-(mx - 0.5) / 0.5))) / mx, 1.0 - smoothstep(0.05, 0.25, wh));
   vec3 over = max(rgb - 1.0, 0.0);
   if (over.r + over.g + over.b > 0.0) {
-    float wh = min(lms.x, min(lms.y, lms.z)) / max(max(lms.x, max(lms.y, lms.z)), 1e-30);
     vec3 tgt = mix(rgb / max(rgb.r, max(rgb.g, rgb.b)), cc, smoothstep(0.05, 0.25, wh));
     vec3 tv = mix(vec3(1.0), (1.0 - tgt) / max(rgb - tgt, 1e-12), step(1e-12, over));
     rgb = tgt + (rgb - tgt) * min(tv.r, min(tv.g, tv.b));
@@ -5042,17 +5079,24 @@ void main() {
       // 'eye': display.exposure / Light.autoExposure(background) is the gain (2^EV) applied to the
       // luminance before the locally adapted response; the adaptation itself is computed here.
       const semi = L.semiSaturation || semiSaturation, fx = D.fixation || [0, 0], cone = coneMatrices(m, d65);
-      const PP = this._percept(T, E, von, bgXYZ, pixRad);
+      // Half-saturation luminance of the global curve: the weight colour is pooled with.
+      const y0 = semi(bg) / Math.max(exposure * semi(+D.backgroundCdM2 || 0), 1e-30);
+      const PP = this._percept(T, E, von, bgXYZ, pixRad, y0);
       cost += PP.cost; PP.cost = 0;
+      // 'eye' adapts half-way to the local 5' luminance. 'eye-v3' is the hybrid: the same colour,
+      // acuity and per-cone stages, but one global curve set by the background (as in 'eye-v1'), so
+      // a glare source blooms to a saturated core instead of being flattened to show its interior.
+      const localMix = D.tonemap === 'eye-v3' ? clamp(isFinite(+D.localAdaptation) ? +D.localAdaptation : 0, 0, 1) : 0.5;
       // The S-cone-free foveola only recolours a source that is actually being fixated. With
       // nothing but glare veil at fixation (e.g. between two headlamps) the visual system fills
       // the gap in from the surround, so the stage is switched off rather than painting a spot.
       const fovea = ((this.scene && this.scene.emitters) || []).some((e) =>
         Math.hypot((+e.xDeg || 0) - (+fx[0] || 0), (+e.yDeg || 0) - (+fx[1] || 0)) - (+e.sizeArcmin || 0) / 120 < 0.3) ? 1 : 0;
       G.draw(G.program('eye2', () => EYE2_FS), null, { uComp: PP.comp, uL0: PP.use[0], uL1: PP.use[1], uL2: PP.use[2], uL3: PP.use[4], uL4: PP.use[7],
-        uB2: PP.use[3], uB4: PP.use[5], uB5: PP.use[6], uCanvas: [w, h], uPixRad: pixRad, uFix: [(+fx[0] || 0) * DEG, (+fx[1] || 0) * DEG],
-        uGain: exposure * semi(+D.backgroundCdM2 || 0), uBgA: bg, uMix: 0.5, uAcuity: D.acuity === false ? 0 : 1, uToRGB: toRGB, uWhite: d65,
-        uToLMS: cone.toLMS, uConeRGB: cone.toRGB, uConeY: cone.y, uFovea: fovea });
+        uB2: PP.useW[3], uB4: PP.useW[5], uB5: PP.use[6], uCanvas: [w, h], uPixRad: pixRad, uFix: [(+fx[0] || 0) * DEG, (+fx[1] || 0) * DEG],
+        uGain: exposure * semi(+D.backgroundCdM2 || 0), uBgA: bg, uMix: localMix, uAcuity: D.acuity === false ? 0 : 1, uToRGB: toRGB, uWhite: d65,
+        uToLMS: cone.toLMS, uConeRGB: cone.toRGB, uConeY: cone.y, uFovea: D.tonemap === 'eye-v3' ? 0 : fovea,
+        uAcuK: clamp(isFinite(+D.acuityScale) && +D.acuityScale > 0 ? +D.acuityScale : 1, 0.25, 4) });
     } else {
       G.draw(G.program('final', () => FINAL_FS), null, { uWave: T.wave, uVeilTex: T.veil, uE: E, uVeilOn: von, uExposure: exposure, uBg: bgXYZ,
         uToRGB: toRGB, uTone: mode, uDecades: +D.logDecades || 7 });
@@ -5102,14 +5146,15 @@ void main() {
    *  Each blur runs on the level of a box pyramid where its sigma is 1.5-3 texels, so a canvas-wide
    *  blur costs no more than a 3-pixel one.
    *  Re-run only when the composite, illuminance, background, veil switch or scale change. */
-  Engine.prototype._percept = function (T, E, von, bgXYZ, pixRad) {
+  Engine.prototype._percept = function (T, E, von, bgXYZ, pixRad, y0) {
     const gl = this.gl, G = this.G, w = T.w, h = T.h;
     let PP = this.pp;
     if (!PP || PP.w !== w || PP.h !== h) {
       this._freePercept();
-      PP = this.pp = { w, h, key: '', comp: G.tex(w, h, gl.RGBA32F, { linear: true }), lv: [], out: [], use: [], cost: 0 };
+      PP = this.pp = { w, h, key: '', comp: G.tex(w, h, gl.RGBA32F, { linear: true }), lv: [], out: [], use: [], cost: 0,
+        compW: G.tex(w, h, gl.RGBA32F, { linear: true }), lvW: [], outW: [], useW: [] };
     }
-    const key = [T.stamp, E, von, bgXYZ.join(), pixRad].join('|');
+    const key = [T.stamp, E, von, bgXYZ.join(), pixRad, y0].join('|');
     if (PP.key === key) return PP;
     PP.key = key;
     G.draw(G.program('comp', () => COMP_FS), PP.comp, { uWave: T.wave, uVeilTex: T.veil, uE: E, uVeilOn: von, uBg: bgXYZ });
@@ -5145,6 +5190,28 @@ void main() {
       cost += sz[0] * sz[1] / 1e6 * (4 * Math.min(R, Math.max(sz[0], sz[1])) + 4);
       PP.use[i] = PP.out[i];
     }
+    // Colour (2' and 4', indices 3 and 5) is pooled from the response-weighted composite, see WCOMP_FS.
+    G.draw(G.program('wcomp', () => WCOMP_FS), PP.compW, { uSrc: PP.comp, uY0: Math.max(+y0 || 0, 1e-12) });
+    const levelW = (L) => PP.lvW[L] || (PP.lvW[L] = { ds: null, tmp: null });
+    const topW = levelOf(PERCEPT_SIGMAS[5] / p);
+    for (let l = 1; l <= topW; l++) {
+      const lv = levelW(l), s1 = size(l);
+      if (!lv.ds) lv.ds = tex(s1);
+      G.draw(down, lv.ds, { uSrc: l === 1 ? PP.compW : PP.lvW[l - 1].ds, uDst: s1 });
+    }
+    for (const i of [3, 5]) {
+      const spx = PERCEPT_SIGMAS[i] / p;
+      if (spx < 0.3) { PP.useW[i] = PP.compW; continue; }
+      const L = levelOf(spx), sz = size(L), sc = w / sz[0], lv = levelW(L);
+      const pre = L > 0 ? (Math.pow(4, L) - 1) / 12 + sc * sc / 6 : 0;
+      const sig = Math.max(0.3, Math.sqrt(Math.max(0, spx * spx - pre)) / sc), R = Math.min(4096, Math.ceil(6 * sig));
+      if (!lv.tmp) lv.tmp = tex(sz);
+      if (!PP.outW[i] || PP.outW[i].w !== sz[0] || PP.outW[i].h !== sz[1]) { G.free(PP.outW[i]); PP.outW[i] = tex(sz); }
+      G.draw(gauss, lv.tmp, { uSrc: L > 0 ? lv.ds : PP.compW, uDir: [1, 0], uSize: sz, uSigma: sig, uR: R });
+      G.draw(gauss, PP.outW[i], { uSrc: lv.tmp, uDir: [0, 1], uSize: sz, uSigma: sig, uR: R });
+      cost += sz[0] * sz[1] / 1e6 * (4 * Math.min(R, Math.max(sz[0], sz[1])) + 4);
+      PP.useW[i] = PP.outW[i];
+    }
     PP.cost = cost;
     return PP;
   };
@@ -5154,6 +5221,9 @@ void main() {
     this.G.free(PP.comp);
     for (const t of PP.out) this.G.free(t);
     for (const lv of PP.lv) if (lv) { this.G.free(lv.ds); this.G.free(lv.tmp); }
+    this.G.free(PP.compW);
+    for (const t of PP.outW) this.G.free(t);
+    for (const lv of PP.lvW) if (lv) { this.G.free(lv.ds); this.G.free(lv.tmp); }
     this.pp = null;
   };
   function shapeRadiusDeg(e) { return e.shape === 'point' || !e.shape ? 0 : 0.5 * (+e.sizeArcmin || 0) / 60; }
@@ -5299,22 +5369,13 @@ void main() {
   const HASH_DEBOUNCE_MS = 250;
   const FOV_MIN = 0.1, FOV_MAX = 12, FOV_DEFAULT = 2;
   const PUPIL_N = 160;
-  // Exposure fitting. 'eye-v1' is a global curve (Y' = Y^0.8/(Y^0.8+1), knee at exposed luminance 1):
+  // Exposure fitting. 'eye-v3' and 'eye-v1' are global curves (knee at exposed luminance 1):
   // the exposure is limited so that the 90th percentile of the displayed field stays at the knee
   // (FIT_P90) and the 99th at FIT_P99 (Y' = 0.84) — or at FIT_P99_FLAT when the picture is flat-topped
   // (max ≈ p99: an extended source seen close up), so the emitter keeps its colour. Tuned on the real
   // engine at 0.2°/2°/8°: the default 2° view sits at p90 = 0.12, p99 = 4.1 and stays physical.
   let FIT_P90 = 1, FIT_P99 = 8;
   const FIT_P99_FLAT = 2.5, FIT_PEAK_FLAT = 2, FIT_PEAK_SHARP = 8;
-  // 'eye' (v2) adapts locally, v = (Y·gain/σ)^0.73 with σ = √(σ(bg)·σ(local)), Y' = v/(1+v), so it needs
-  // no fitting in ordinary views: on the real engine the default eye at 0.2° shows its median at
-  // Y' = 0.45 and its 90th percentile at 0.64 (daytime preset 0.36 / 0.63, traffic signal at 8°
-  // 0.05 / 0.10, a 2 lx point at 8° 0.09 / 0.17). Auto steps in only when, even so, half the field
-  // would sit above Y' = 0.6 or a tenth above 0.8 — a 2 lx point seen at 0.2° (0.92 / 0.96, 61 % of the
-  // frame white). Fit image puts the 90th percentile at mid-grey and keeps the 99th below 0.9.
-  const EYE_GAMMA = 0.73;
-  const eyeRatio = (yp) => Math.pow(yp / (1 - yp), 1 / EYE_GAMMA);       // Y·gain/σ that displays as Y'
-  const EYE_CAP_P50 = eyeRatio(0.6), EYE_CAP_P90 = eyeRatio(0.8), EYE_FIT_P90 = eyeRatio(0.5), EYE_FIT_P99 = eyeRatio(0.9);
   const EXPO_TAU_MS = 130, EXPO_DEADBAND_EV = 0.3;
   const SERIES_MAX = 9, SERIES_FRAME_PX = 420, SERIES_TIMEOUT_MS = 120000;
   const PLOT = { grid: '#191c21', axis: '#30343c', text: '#7f858f', ink: '#b4b8c0', data: '#338ced', ref: '#8a9099', surface: '#0d0e11' };
@@ -5381,6 +5442,12 @@ void main() {
 
   let inited = false, uid = 0;
   let eyeSpecs = [], eyeSpecById = {}, eyeDefaults = {}, seedSpec = null, presets = [];
+  let eyeBase = {};                 // EyeModel.defaults(): what presets are relative to (eyeDefaults = the app's starting eye)
+  // Source distance: an eye-model parameter (it sets the focus demand) that belongs to the scene.
+  // It is shown with the source, set by each scene, left alone by eye presets, and moving it keeps
+  // the same lamp: phys holds angular size × distance and illuminance × distance².
+  let distSpec = null;
+  const phys = { size: 0, lux: 0 };
   let srcSpecs = [], viewSpecs = [];
   let eng = null, eyeState = null, scene = null, plan = null;
   let lastStatus = null, statusQueued = false, busy = false, eyeMs = NaN;
@@ -5500,6 +5567,11 @@ void main() {
       eyeSpecs.find((s) => s.type === 'range' && /seed/i.test(s.id)) ||
       eyeSpecs.find((s) => s.type === 'range' && /\bseed\b/i.test(s.label || '')) || null;
     presets = (Array.isArray(EM.PRESETS) ? EM.PRESETS : []).filter((p) => p && p.id != null);
+    // The app starts from, and Reset returns to, the preset named by EyeModel.DEFAULT_PRESET_ID.
+    // Presets themselves stay relative to EyeModel.defaults().
+    eyeBase = Object.assign({}, eyeDefaults);
+    const p0 = presets.find((p) => String(p.id) === String(EM.DEFAULT_PRESET_ID));
+    if (p0 && p0.values) for (const id in p0.values) if (eyeSpecById[id]) { const v = coerce(eyeSpecById[id], p0.values[id]); eyeDefaults[id] = v; eyeSpecById[id].default = v; }
 
     // --- source
     const L = NS.Light || {};
@@ -5516,14 +5588,19 @@ void main() {
       Math.pow(10, Math.ceil(log10(Math.max(hi, ...list.map((x) => x.value))) - 1e-9))];
     const [luxMin, luxMax] = span(lux, 1e-7, 1e5), [bgMin, bgMax] = span(bg, 1e-5, 1e4);
     const sc = () => invalidate('scene'), dp = () => { invalidate('display'); kickExposure(false); };
+    distSpec = eyeSpecs.find((x) => x.role === 'distance' && x.type === 'range') || null;
+    if (distSpec && scenes.length) {                      // the default distance is the default scene's
+      const m0 = sceneMeta(dflt(scenes, LD.sceneId));
+      if (m0 && isNum(m0.distanceM) && m0.distanceM > 0) { distSpec.default = coerce(distSpec, m0.distanceM); eyeDefaults[distSpec.id] = distSpec.default; }
+    }
     srcSpecs = [
       scenes.length && { id: 'scene', key: 'scene', label: 'Scene', type: 'select', options: scenes, default: dflt(scenes, LD.sceneId), wide: true, apply: (v) => { applySceneHints(v); sc(); },
         help: 'Arrangement of emitters in the visual field.' },
       spectra.length && { id: 'spectrum', key: 'spec', label: 'Spectrum', type: 'select', options: spectra, default: dflt(spectra, LD.spectrumId), wide: true, apply: sc,
         help: 'Spectral power distribution of the source. The image is integrated over it, wavelength by wavelength.' },
-      { id: 'sizeArcmin', key: 'size', label: 'Angular size', type: 'range', scale: 'log', min: 0.1, max: 120, default: 1, unit: 'arcmin', apply: sc,
+      { id: 'sizeArcmin', key: 'size', label: 'Angular size', type: 'range', scale: 'log', min: 0.1, max: 120, default: 1, unit: 'arcmin', apply: () => { rememberSource(); sc(); },
         help: 'Angular extent of the source seen from the eye, in arc-minutes. 1′ is a 3 mm LED at 10 m; the Moon is about 31′. Point scenes ignore it.' },
-      { id: 'lux', key: 'lux', label: 'Illuminance at the eye', type: 'range', scale: 'log', min: luxMin, max: luxMax, default: 0.01, unit: 'lx', examples: lux, apply: dp,
+      { id: 'lux', key: 'lux', label: 'Illuminance at the eye', type: 'range', scale: 'log', min: luxMin, max: luxMax, default: 0.01, unit: 'lx', examples: lux, apply: () => { rememberSource(); dp(); },
         help: 'Light arriving at the cornea from the whole scene. It sets how far out the faint skirts of the pattern rise above the background.' },
       { id: 'bg', key: 'bg', label: 'Background luminance', type: 'range', scale: 'log', min: bgMin, max: bgMax, default: 0.01, unit: 'cd/m²', examples: bg, apply: dp,
         help: 'Luminance of the surround the source is seen against. It also sets the automatic exposure (the adaptation state of the eye).' },
@@ -5539,11 +5616,14 @@ void main() {
         help: 'Auto: the exposure of an eye adapted to the background, turned down when that would wash out most of the field (for instance when zoomed far in). Adapted eye: always that physical exposure. Fit image: always normalised to the picture, whatever the light level.' },
       { id: 'ev', key: 'ev', label: 'Exposure offset', type: 'range', min: -8, max: 8, step: 0.25, default: 0, unit: 'EV', apply: dp,
         help: 'Stops added on top of the exposure chosen above, in every mode.' },
-      { id: 'tonemap', key: 'tone', label: 'Tone map', type: 'select', default: 'eye', apply: () => { invalidate('display'); kickExposure(true); },
-        options: [{ value: 'eye', label: 'Eye · as perceived (default)' }, { value: 'eye-v1', label: 'Eye v1 · global curve' }, { value: 'log', label: 'Log · raw retinal image' }, { value: 'linear', label: 'Linear · raw retinal image' }],
-        help: 'Eye shows the retinal image as it is perceived: local adaptation, the limited colour resolution of the retina, loss of colour in dim light and, optionally, the acuity limit. Eye v1 is the earlier single compressive curve. Log and Linear show the raw retinal image itself: Log over seven decades, for inspecting faint structure; Linear without any compression.' },
-      { id: 'acuity', key: 'acu', label: 'Acuity limit', type: 'toggle', default: true, apply: dp, enabledWhen: { tonemap: 'eye' },
-        help: 'Blur the picture to what the visual system can resolve at each light level. Part of the Eye tone map only; switch it off to see the optical image at full sharpness.' },
+      { id: 'tonemap', key: 'tone', label: 'Tone map', type: 'select', default: 'eye-v3', apply: () => { invalidate('display'); kickExposure(true); },
+        options: [{ value: 'eye-v3', label: 'Eye v3 · hybrid (default)' }, { value: 'eye-v1', label: 'Eye v1 · global curve' }, { value: 'log', label: 'Log · raw retinal image' }, { value: 'linear', label: 'Linear · raw retinal image' }],
+        help: 'Eye v3 shows the retinal image through a model of the eye\'s response: one compressive brightness curve set by the background (so glare sources bloom to a saturated core), the limited colour resolution of the retina, loss of colour in dim light and, optionally, the acuity limit. Eye v1 is the earlier single compressive curve at full optical sharpness. Log and Linear show the raw retinal image itself: Log over seven decades, for inspecting faint structure; Linear without any compression.' },
+      { id: 'acuity', key: 'acu', label: 'Acuity limit', type: 'toggle', default: true, apply: dp, enabledWhen: { tonemap: 'eye-v3' },
+        help: 'Blur the picture to what the visual system can resolve at each light level. Part of the Eye v3 tone map only; switch it off to see the optical image at full sharpness.' },
+      { id: 'snellen', key: 'va', label: 'Visual acuity', type: 'select', default: '20', apply: dp, enabledWhen: { tonemap: 'eye-v3', acuity: true },
+        options: [{ value: '20', label: '20/20' }, { value: '15', label: '20/15' }, { value: '12.5', label: '20/12.5 · average young adult' }, { value: '10', label: '20/10' }],
+        help: 'Your best-corrected acuity in good light. It scales the acuity limit: 20/20 resolves 30 cycles per degree, 20/10 twice that. The limit still coarsens in dim light, in the same proportion for everyone (an assumption). An eye this sharp also has better optics than the presets: lower the higher-order aberrations to match.' },
       { id: 'anchors', key: 'anchors', label: 'Spectral quality', type: 'select', default: 32, apply: () => invalidate('light'),
         options: [{ value: 16, label: 'Draft · 16' }, { value: 32, label: 'Standard · 32' }, { value: 64, label: 'Fine · 64' }],
         help: 'Number of wavelengths planned across the source spectrum; the diffraction pattern is computed at each and the spectrum between them filled in by radial scaling. The engine adds wavelengths of its own where a large pupil needs them (the status line shows how many were computed).' },
@@ -5725,12 +5805,12 @@ void main() {
     if (eyeSpecs.length) {
       const EMG = (EM && Array.isArray(EM.GROUPS) ? EM.GROUPS : []).filter((g) => g && g.id != null).map((g) => ({ id: String(g.id), label: g.label || String(g.id), help: g.help }));
       const known = new Set(EMG.map((g) => g.id));
-      const stray = eyeSpecs.filter((s) => !known.has(String(s.group)));
+      const stray = eyeSpecs.filter((s) => s !== distSpec && !known.has(String(s.group)));
       if (stray.length) EMG.push({ id: '\u0000other', label: EMG.length ? 'Other' : 'Eye', help: '', stray: true });
       const toggleAll = el('button', { class: 'btn quiet', type: 'button', text: 'Expand all' });
       host.append(el('div', { class: 'heading' }, [el('span', { text: 'Eye parameters' }), toggleAll]));
       for (const g of EMG) {
-        const list = g.stray ? stray : eyeSpecs.filter((s) => String(s.group) === g.id);
+        const list = g.stray ? stray : eyeSpecs.filter((s) => s !== distSpec && String(s.group) === g.id);
         if (!list.length) continue;
         // collapsed to start with: the outline of the eye stays in view, badges show what a preset changed
         const sec = buildSection('eye-' + ui.groups.length, g.label, g.help, false);
@@ -5744,7 +5824,13 @@ void main() {
     }
     // source
     const src = buildSection('source', 'Source', 'The light being looked at.', true);
-    for (const s of srcSpecs) { const c = (controls.src[s.id] = buildControl(s, (v) => onLocal('src', s, v))); src.body.append(c.el); }
+    for (const s of srcSpecs) {
+      if (s.id === 'sizeArcmin' && distSpec) {             // the distance sits with the source, above what it drives
+        const cd = (controls.eye[distSpec.id] = buildControl(distSpec, (v, final) => onEyeParam(distSpec, v, final)));
+        src.body.append(cd.el);
+      }
+      const c = (controls.src[s.id] = buildControl(s, (v) => onLocal('src', s, v))); src.body.append(c.el);
+    }
     if (srcSpecs.length) host.append(src.el);
 
     // view
@@ -5767,11 +5853,11 @@ void main() {
   }
 
   function presetParams(p) {
-    const out = Object.assign({}, eyeDefaults), v = (p && p.values) || {};
+    const out = Object.assign({}, eyeBase), v = (p && p.values) || {};
     for (const id in v) if (eyeSpecById[id]) out[id] = coerce(eyeSpecById[id], v[id]);
     return out;
   }
-  const eyeEquals = (a, b) => eyeSpecs.every((s) => same(s, a[s.id], b[s.id]));
+  const eyeEquals = (a, b) => eyeSpecs.every((s) => s === distSpec || same(s, a[s.id], b[s.id]));   // the distance is the scene's, not the eye's
 
   /** Amendment 8 — enabledWhen: { otherId: value | [values] }. Returns why the control is not in use
    *  ('' when it is): every listed parameter must hold (one of) the given value(s). */
@@ -5845,15 +5931,32 @@ void main() {
     if (s.apply) s.apply(v);
     touch();
   }
+  /** The lamp itself, from what the sliders show now (after a scene pick or a direct edit of size, light or state). */
+  function rememberSource() {
+    const d = distSpec ? S.eye[distSpec.id] : NaN;
+    if (!(d > 0)) return;
+    phys.size = S.src.sizeArcmin * d; phys.lux = S.src.lux * d * d;
+  }
+  /** The distance moved: the same lamp subtends 1/d and delivers 1/d². Scenes at infinity (a star) are left alone. */
+  function applyDistance() {
+    const d = distSpec ? S.eye[distSpec.id] : NaN, m = sceneMeta(S.src.scene);
+    if (!(d > 0) || !m || !(m.distanceM > 0)) return;
+    const put = (sid, v) => { const x = srcSpecs.find((q) => q.id === sid); if (!x || !(v > 0)) return; const c = coerce(x, v); S.src[sid] = c; if (controls.src[sid]) controls.src[sid].set(c); };
+    put('sizeArcmin', phys.size / d); put('lux', phys.lux / (d * d));
+    invalidate('scene'); invalidate('display'); kickExposure(false);
+  }
   function onEyeParam(s, v, final) {
     S.eye[s.id] = v;
+    if (s === distSpec) applyDistance();
     if (s.structural) requestStructural(final ? STRUCT_COMMIT_MS : STRUCT_DEBOUNCE_MS);
     else invalidate('eye');
     touch();
   }
   /** Replace all eye params by defaults + values (a preset, or null for plain defaults). */
   function applyEyeValues(values, presetId) {
-    S.eye = presetParams({ values: values || {} });
+    const keep = distSpec ? S.eye[distSpec.id] : undefined;
+    S.eye = values ? presetParams({ values }) : Object.assign({}, eyeDefaults);
+    if (distSpec && keep !== undefined) S.eye[distSpec.id] = keep;   // an eye preset does not move the source
     S.preset = presetId || '';
     for (const id in controls.eye) controls.eye[id].set(S.eye[id]);
     eyeChangedBulk();
@@ -5886,6 +5989,7 @@ void main() {
     afterBulkChange();
   }
   function afterBulkChange() {
+    rememberSource();
     syncControls();
     dirty.scene = dirty.light = dirty.view = dirty.display = true;
     eyeChangedBulk();
@@ -6056,12 +6160,19 @@ void main() {
       if (isNum(m.suggest.fovDeg) && m.suggest.fovDeg > 0) setFov(m.suggest.fovDeg);
       invalidate('display');
     }
+    if (distSpec) {                                        // the distance this set-up assumes; a star is at infinity
+      const d = coerce(distSpec, m.distanceM > 0 ? m.distanceM : distSpec.max);
+      S.eye[distSpec.id] = d;
+      if (controls.eye[distSpec.id]) controls.eye[distSpec.id].set(d);
+      invalidate('eye');
+    }
+    rememberSource();
   }
 
   function updateScene() {
     const L = NS.Light;
     if (!L || typeof L.resolveScene !== 'function') return;
-    const sc = guard('Light.resolveScene', () => L.resolveScene(S.src.scene, { spectrumId: S.src.spectrum, sizeArcmin: S.src.sizeArcmin }), null);
+    const sc = guard('Light.resolveScene', () => L.resolveScene(S.src.scene, { spectrumId: S.src.spectrum, sizeArcmin: S.src.sizeArcmin, distanceM: distSpec ? S.eye[distSpec.id] : undefined }), null);
     stats.sceneResolves++;
     if (!sc || !Array.isArray(sc.spectrumIds)) { if (sc) report('Light.resolveScene', new Error('returned a scene without spectrumIds')); return; }
     scene = sc;
@@ -6119,7 +6230,8 @@ void main() {
     // physical × fit (expo.adj, EV; 0 unless Auto had to cap or Fit is on) × the user's EV offset;
     // a running series holds whatever was in force when it started
     const exposure = expo.lock != null ? expo.lock : physicalExposure() * Math.pow(2, expo.adj + S.view.ev);
-    return { illuminanceLux: S.src.lux, backgroundCdM2: S.src.bg, exposure, tonemap: S.view.tonemap, veil: !!S.view.veil, acuity: !!S.view.acuity };
+    return { illuminanceLux: S.src.lux, backgroundCdM2: S.src.bg, exposure, tonemap: S.view.tonemap, veil: !!S.view.veil, acuity: !!S.view.acuity,
+      acuityScale: 12.5 / (+S.view.snellen || 12.5) };          // the model's own curve peaks near 20/12.5
   }
 
   /** Luminance percentiles of the displayed field (cd/m², before exposure), if the engine reports them. */
@@ -6127,28 +6239,12 @@ void main() {
     const l = (eng && eng.status && eng.status.lum) || (lastStatus && lastStatus.lum);
     return l && isNum(l.p90) && isNum(l.max) && l.max > 0 ? l : null;
   }
-  /** Half-saturation luminance of cones adapted to L — by definition 1 / Light.autoExposure(L). */
-  function semiSaturation(L) {
-    const Lt = NS.Light, a = Lt && typeof Lt.autoExposure === 'function' ? Lt.autoExposure(Math.max(L, 1e-7)) : 1;
-    return isNum(a) && a > 0 ? 1 / a : 1;
-  }
-  /** 'eye' (v2): luminance over its local half-saturation level at gain 1, taking the local adapting
-   *  luminance to be the luminance itself (true wherever the picture is smooth over 5′). */
-  function eyeResponse(L, bgA) {
-    L = Math.max(L, 1e-30);
-    return L / Math.sqrt(semiSaturation(bgA) * semiSaturation(Math.max(L, bgA)));
-  }
   /** Exposure, relative to the physical one (so 1 = adapted eye), that the picture asks for.
    *  need: the most Auto may leave it at; fit: what Fit image uses. Infinity = no limit. */
   function exposureWanted(lum) {
     const tm = S.view.tonemap, ph = physicalExposure();
-    const p90 = Math.max(lum.p90, 1e-30), p99 = Math.max(isNum(lum.p99) ? lum.p99 : lum.max, p90), p50 = Math.max(isNum(lum.p50) ? lum.p50 : p90, 1e-30);
-    if (tm === 'eye') {
-      const adm = eyeState && eyeState.derived && eyeState.derived.admission > 0 ? eyeState.derived.admission : 1, bgA = S.src.bg * adm;
-      const r50 = eyeResponse(p50, bgA), r90 = eyeResponse(p90, bgA), r99 = eyeResponse(p99, bgA);
-      return { need: Math.min(EYE_CAP_P50 / r50, EYE_CAP_P90 / r90), fit: Math.min(EYE_FIT_P90 / r90, EYE_FIT_P99 / r99) };
-    }
-    if (tm === 'eye-v1') {
+    const p90 = Math.max(lum.p90, 1e-30), p99 = Math.max(isNum(lum.p99) ? lum.p99 : lum.max, p90);
+    if (tm === 'eye-v1' || tm === 'eye-v3') {                          // global curves: same fit rule
       const t = clamp(Math.log(lum.max / p99 / FIT_PEAK_FLAT) / Math.log(FIT_PEAK_SHARP / FIT_PEAK_FLAT), 0, 1);   // 0 flat-topped … 1 peaked
       const f = Math.min(FIT_P90 / p90, (FIT_P99_FLAT * Math.pow(FIT_P99 / FIT_P99_FLAT, t)) / p99) / ph;
       return { need: f, fit: f };
@@ -6968,6 +7064,7 @@ void main() {
   /** Set one eye parameter right now (no debounce), through the normal pipeline. */
   function applyEyeValue(s, v) {
     S.eye[s.id] = v;
+    if (s === distSpec) applyDistance();
     if (controls.eye[s.id]) controls.eye[s.id].set(v);
     if (s.structural) commitStructural(); else invalidate('eye');
     touch();
@@ -7215,7 +7312,7 @@ void main() {
     const need = [['Zernike', 'src/zernike.js'], ['EyeModel', 'src/eye-model.js'], ['Light', 'src/light.js'], ['Engine', 'src/engine.js']];
     for (const m of need) if (!NS[m[0]]) report('Missing module', 'EyeSim.' + m[0] + ' (' + m[1] + ') is not loaded');
 
-    guard('App.init (controls)', () => { buildSpecs(); hashToState(root.location.hash); lastHash = root.location.hash.replace(/^#/, ''); buildUI(); });
+    guard('App.init (controls)', () => { buildSpecs(); hashToState(root.location.hash); rememberSource(); lastHash = root.location.hash.replace(/^#/, ''); buildUI(); });
     guard('App.init (insets)', () => { drawRamps(); initTips(); bindEvents(); buildSeriesUI(); drawPsfPlot(); drawSpecPlot(); updateInfo(); });
     if (!NS.EyeModel) els.pupilNote.textContent = 'No eye model loaded, so there is no pupil function to show.';
     guard('App.init (engine)', createEngine);
