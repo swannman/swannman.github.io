@@ -526,6 +526,12 @@ html.mouse-ui .help-mouse { display: block; }
 (function() {
 'use strict';
 
+// Source text of this script: the model block is cut out of it to build the
+// compute workers (see "Compute workers"), so the model exists in one place only.
+const SCRIPT_TEXT = (document.currentScript && document.currentScript.textContent) || '';
+// Optional timing log for the performance tests: set window.__rfPerf before load.
+const PERF = window.__rfPerf || null;
+
 // ===== Constants =====
 const MIN_BUILDING_SIZE = 2;
 const EDGE_GRAB_PX = 7;           // mouse sizes; touch sizes are in the Input Sizing section
@@ -630,12 +636,20 @@ function resizeCanvas() {
   drawLegend(); if (profile) drawProfile();   // their size follows the map size
   ovRectsT = -1e9;
   render();               // repaint right away (resizing clears the canvas)
-  scheduleCompute('draft');
+  if (!booting) viewChanged(true);   // the kept image is redrawn now; the passes run once the size has settled
 }
-window.addEventListener('resize', resizeCanvas);
-window.addEventListener('orientationchange', () => { setTimeout(resizeCanvas, 60); setTimeout(resizeCanvas, 400); });
-if (window.visualViewport) window.visualViewport.addEventListener('resize', resizeCanvas);
-if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => resizeCanvas()).observe(mapWrap);
+// Several events report the same size change (window, visual viewport, observer):
+// they are folded into one resize per frame.
+let resizeQueued = false, booting = true;
+function queueResize() {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => { resizeQueued = false; resizeCanvas(); });
+}
+window.addEventListener('resize', queueResize);
+window.addEventListener('orientationchange', () => { setTimeout(queueResize, 60); setTimeout(queueResize, 400); });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', queueResize);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(queueResize).observe(mapWrap);
 
 // ===== Coordinate Transforms (screen = CSS pixels relative to the canvas) =====
 function worldToScreen(wx, wy) {
@@ -687,13 +701,17 @@ function pointInConvexPoly(px, py, corners) {
 // PROPAGATION MODEL  (pure functions: no DOM access, no reads of UI state)
 // ----------------------------------------------------------------------------
 // Everything between here and "END PROPAGATION MODEL" depends only on its
-// arguments and on getBuildingCorners(), so it can be moved into a Web Worker.
+// arguments and on getBuildingCorners(). The compute workers are built from this
+// very text (see modelSourceText), so keep it free of DOM and UI state.
 //
 //   params   plain object of model parameters (see DEFAULT_PARAMS)
 //   mp       compileParams(params): derived constants and lookup tables
 //   scene    buildScene(buildings, antennaX, antennaY, params): typed arrays
 //
 //   computeSignalAt(px, py, maxBounces, scene, mp)      -> dBm (hot, per cell)
+//   computeGainAt(px, py, maxBounces, scene, mp)        -> linear path gain (what the passes store)
+//   gainToDbm(gain, mp.link_mW)                         -> dBm, so that computeSignalAt = gainToDbm(computeGainAt)
+//   computeGainRows(scene, mp, maxBounces, bounds..., rows, out)  -> a band of grid rows (workers and main thread)
 //   computeBreakdownAt(px, py, scene, mp, maxBounces=2) -> detail object
 //
 // Paths summed as power (incoherent, local mean):
@@ -908,18 +926,28 @@ function lePow(mp, n) { return n < 16 ? mp.leTab[n] : Math.pow(mp.le, n); }
 // Number of building walls the segment crosses (each building counts once on
 // entry and once on exit). Returns -1 as soon as the count exceeds `budget`.
 // Touching a corner or running along a wall is not a crossing.
-function segCross(sc, x1, y1, x2, y2, budget) {
+// `memo` (optional) is a slot in sc.blk: the building that pushed the count over the
+// budget last time is tried first, since a neighbouring receiver is usually blocked
+// by the same one. The result does not depend on the order of the buildings.
+function segCross(sc, x1, y1, x2, y2, budget, memo) {
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 1e-9) return 0;
   const ux = dx / len, uy = dy / len;
   const loX = x1 < x2 ? x1 : x2, hiX = x1 < x2 ? x2 : x1;
   const loY = y1 < y2 ? y1 : y2, hiY = y1 < y2 ? y2 : y1;
-  const eP = sc.eP, bb = sc.bbox, nB = sc.nB;
+  const eP = sc.eP, bb = sc.bbox, bc = sc.bctr, nB = sc.nB;
+  const aux = ux < 0 ? -ux : ux, auy = uy < 0 ? -uy : uy;
+  const first = memo === undefined ? -1 : sc.blk[memo];
   let n = 0;
-  for (let b = 0; b < nB; b++) {
+  for (let it = first >= 0 ? -1 : 0; it < nB; it++) {
+    const b = it < 0 ? first : it;
+    if (b === first && it >= 0) continue;
     const q = b * 4;
     if (hiX < bb[q] || loX > bb[q + 1] || hiY < bb[q + 2] || loY > bb[q + 3]) continue;
+    // the line through the segment passes clear of the building's box: no crossing
+    const off = ux * (bc[q + 1] - y1) - uy * (bc[q] - x1);
+    if ((off < 0 ? -off : off) > aux * bc[q + 3] + auy * bc[q + 2]) continue;
     const o = b * 16;
     let tE = 0, tX = len, hit = true;
     for (let k = 0; k < 16; k += 4) {
@@ -936,7 +964,7 @@ function segCross(sc, x1, y1, x2, y2, budget) {
     if (hit && tX - tE > 1e-7) {
       if (tE > GEOM_TOL) n++;
       if (tX < len - GEOM_TOL) n++;
-      if (n > budget) return -1;
+      if (n > budget) { if (memo !== undefined) sc.blk[memo] = b; return -1; }
     }
   }
   return n;
@@ -966,6 +994,7 @@ function buildScene(buildings, antennaX, antennaY, params) {
     nB, nC, ax: antennaX, ay: antennaY, antennaX, antennaY,
     eP: new Float64Array(nB * 16),      // per wall: x1, y1, outward normal x, y
     bbox: new Float64Array(nB * 4),     // per building: minX, maxX, minY, maxY
+    bctr: new Float64Array(nB * 4),     // per building: bbox centre x, y and half size x, y (plus a hair)
     bH: new Float64Array(nB),           // roof height
     cX: new Float64Array(nC), cY: new Float64Array(nC),   // corners, 4 per building, counter-clockwise
     eLen: new Float64Array(nC),         // length of the wall from corner k to corner k+1
@@ -975,9 +1004,13 @@ function buildScene(buildings, antennaX, antennaY, params) {
     txCross: new Int8Array(nC),         // walls crossed Tx -> corner, -1 if blocked
     dRx: new Float64Array(nC),          // scratch, per receiver
     rxCross: new Int8Array(nC),         // scratch, per receiver
+    blk: new Int16Array(nC).fill(-1),   // scratch: building that last blocked corner -> receiver (see segCross)
     txB: -1,
     n1: 0, i1x: null, i1y: null, i1w: null,
     n2: 0, i2x: null, i2y: null, i2w1: null, i2w2: null, i2ax: null, i2ay: null,
+    // scratch for grid passes: reflection images that can reach each column of the
+    // row being worked on (see rowCandidates). col < 0 means "consider every image".
+    col: -1, rowKey: null, hp1: null, hp2: null, c1off: null, c1list: null, c2off: null, c2list: null, cg0: null, cg1: null,
   };
   for (let b = 0; b < nB; b++) {
     const bd = buildings[b];
@@ -993,6 +1026,8 @@ function buildScene(buildings, antennaX, antennaY, params) {
       if (y1 < minY) minY = y1; if (y1 > maxY) maxY = y1;
     }
     sc.bbox[b * 4] = minX; sc.bbox[b * 4 + 1] = maxX; sc.bbox[b * 4 + 2] = minY; sc.bbox[b * 4 + 3] = maxY;
+    sc.bctr[b * 4] = (minX + maxX) / 2; sc.bctr[b * 4 + 1] = (minY + maxY) / 2;
+    sc.bctr[b * 4 + 2] = (maxX - minX) / 2 + 1e-7; sc.bctr[b * 4 + 3] = (maxY - minY) / 2 + 1e-7;
     sc.bH[b] = (typeof bd.height === 'number' && bd.height > 0) ? bd.height : p.buildingHeight_m;
   }
   sc.txB = buildingAt(sc, antennaX, antennaY);
@@ -1018,7 +1053,16 @@ function buildScene(buildings, antennaX, antennaY, params) {
     if (dist <= GEOM_EPS) continue;
     i1x.push(antennaX - 2 * dist * nx); i1y.push(antennaY - 2 * dist * ny); i1w.push(w);
   }
-  // Second-order images: wall 2 on another building, with the two walls facing each other
+  sc.n1 = i1w.length; sc.i1x = Float64Array.from(i1x); sc.i1y = Float64Array.from(i1y); sc.i1w = Int32Array.from(i1w);
+  // Second-order images are built on first use (buildSecondOrder): the one-bounce
+  // preview passes never need them.
+  return sc;
+}
+
+// Second-order images: wall 2 on another building, with the two walls facing each other.
+// Called by evalPoint the first time a scene is evaluated with maxBounces >= 2.
+function buildSecondOrder(sc) {
+  const nC = sc.nC, i1x = sc.i1x, i1y = sc.i1y, i1w = sc.i1w;
   const i2x = [], i2y = [], i2w1 = [], i2w2 = [], i2ax = [], i2ay = [];
   for (let i = 0; i < i1w.length; i++) {
     const w1 = i1w[i], b1 = w1 >> 2, o1 = w1 * 4;
@@ -1040,11 +1084,9 @@ function buildScene(buildings, antennaX, antennaY, params) {
       i2w1.push(w1); i2w2.push(w2); i2ax.push(i1x[i]); i2ay.push(i1y[i]);
     }
   }
-  sc.n1 = i1w.length; sc.i1x = Float64Array.from(i1x); sc.i1y = Float64Array.from(i1y); sc.i1w = Int32Array.from(i1w);
   sc.n2 = i2w1.length; sc.i2x = Float64Array.from(i2x); sc.i2y = Float64Array.from(i2y);
   sc.i2w1 = Int32Array.from(i2w1); sc.i2w2 = Int32Array.from(i2w2);
   sc.i2ax = Float64Array.from(i2ax); sc.i2ay = Float64Array.from(i2ay);
-  return sc;
 }
 
 // ----- per-receiver evaluation -------------------------------------------------
@@ -1085,9 +1127,12 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
   if (d > 1e-9 && nB) {
     const ux = ddx / d, uy = ddy / d;
     const loX = ax < px ? ax : px, hiX = ax < px ? px : ax, loY = ay < py ? ay : py, hiY = ay < py ? py : ay;
+    const bc = sc.bctr, aux = ux < 0 ? -ux : ux, auy = uy < 0 ? -uy : uy;
     for (let b = 0; b < nB; b++) {
       const q = b * 4;
       if (hiX < bb[q] || loX > bb[q + 1] || hiY < bb[q + 2] || loY > bb[q + 3]) continue;
+      const off = ux * (bc[q + 1] - ay) - uy * (bc[q] - ax);        // line clear of the box: not crossed
+      if ((off < 0 ? -off : off) > aux * bc[q + 3] + auy * bc[q + 2]) continue;
       const o = b * 16;
       let tE = 0, tX = d, hit = true;
       for (let k = 0; k < 16; k += 4) {
@@ -1167,14 +1212,18 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
     out[C_THROUGH] = gD * lePow(mp, n);
 
     // ---- diffraction around corners (only needed where the direct ray is blocked)
+    // Walls crossed corner -> receiver (rxCross) are worked out only for the corners
+    // where the answer can matter: -2 marks "not looked at yet".
     const txCross = sc.txCross, rxCross = sc.rxCross, eLen = sc.eLen;
-    for (let c = 0; c < nC; c++) rxCross[c] = dRx[c] < 0 ? -1 : segCross(sc, cX[c], cY[c], px, py, bRx);
+    for (let c = 0; c < nC; c++) rxCross[c] = dRx[c] < 0 ? -1 : -2;
     let diff = 0;
     for (let c = 0; c < nC; c++) {
       if (dRx[c] < 0) continue;
       const base = c & ~3, k = c & 3;
       const cNext = base | ((k + 1) & 3), cPrev = base | ((k + 3) & 3);
-      const tc = txCross[c], rc = rxCross[c];
+      const tc = txCross[c];
+      let rc = -1;
+      if (tc >= 0) { rc = rxCross[c]; if (rc === -2) rc = rxCross[c] = segCross(sc, cX[c], cY[c], px, py, bRx, c); }
       // single diffraction at corner c
       if (tc >= 0 && rc >= 0) {
         let pw = knifeEdgeFactor(vFromExcess(mp, dTx[c] + dRx[c] - d));
@@ -1196,9 +1245,19 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
       // double diffraction along the wall c -> cNext (Deygout: main edge on the full
       // path, second edge on the sub-path), in both directions
       if (sc.eClear[c]) {
-        const tn = txCross[cNext], rn = rxCross[cNext];
-        if (tc >= 0 && rn >= 0 && tn < 0 && rc < 0) diff += doubleDiffraction(mp, d, eLen[c], dTx[c], dRx[c], dTx[cNext], dRx[cNext]) * mp.leTab[tc + rn];
-        if (tn >= 0 && rc >= 0 && tc < 0 && rn < 0) diff += doubleDiffraction(mp, d, eLen[c], dTx[cNext], dRx[cNext], dTx[c], dRx[c]) * mp.leTab[tn + rc];
+        const tn = txCross[cNext];
+        if (tc >= 0 && tn < 0) {
+          if (rc < 0) {
+            let rn = rxCross[cNext]; if (rn === -2) rn = rxCross[cNext] = segCross(sc, cX[cNext], cY[cNext], px, py, bRx, cNext);
+            if (rn >= 0) diff += doubleDiffraction(mp, d, eLen[c], dTx[c], dRx[c], dTx[cNext], dRx[cNext]) * mp.leTab[tc + rn];
+          }
+        } else if (tn >= 0 && tc < 0) {
+          rc = rxCross[c]; if (rc === -2) rc = rxCross[c] = segCross(sc, cX[c], cY[c], px, py, bRx, c);
+          if (rc >= 0) {
+            let rn = rxCross[cNext]; if (rn === -2) rn = rxCross[cNext] = segCross(sc, cX[cNext], cY[cNext], px, py, bRx, cNext);
+            if (rn < 0) diff += doubleDiffraction(mp, d, eLen[c], dTx[cNext], dRx[cNext], dTx[c], dRx[c]) * mp.leTab[tn + rc];
+          }
+        }
       }
     }
     out[C_DIFFRACTED] = diff;
@@ -1208,7 +1267,10 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
   let refl = 0;
   if (maxBounces >= 1) {
     const i1x = sc.i1x, i1y = sc.i1y, i1w = sc.i1w;
-    for (let i = 0, n1 = sc.n1; i < n1; i++) {
+    let k = 0, kEnd = sc.n1, list = null;
+    if (sc.col >= 0) { list = sc.c1list; k = sc.c1off[sc.col]; kEnd = sc.c1off[sc.col + 1]; }
+    for (; k < kEnd; k++) {
+      const i = list === null ? k : list[k];
       const w = i1w[i];
       if ((w >> 2) === rxB) continue;
       const o = w * 4, nx = eP[o + 2], ny = eP[o + 3];
@@ -1231,8 +1293,12 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
   }
   // ---- second-order wall reflections
   if (maxBounces >= 2) {
+    if (sc.i2x === null) buildSecondOrder(sc);
     const i2x = sc.i2x, i2y = sc.i2y, i2w1 = sc.i2w1, i2w2 = sc.i2w2, i2ax = sc.i2ax, i2ay = sc.i2ay;
-    for (let i = 0, n2 = sc.n2; i < n2; i++) {
+    let k = 0, kEnd = sc.n2, list = null;
+    if (sc.col >= 0) { list = sc.c2list; k = sc.c2off[sc.col]; kEnd = sc.c2off[sc.col + 1]; }
+    for (; k < kEnd; k++) {
+      const i = list === null ? k : list[k];
       const w2 = i2w2[i];
       if ((w2 >> 2) === rxB) continue;
       const o2 = w2 * 4, n2x = eP[o2 + 2], n2y = eP[o2 + 3];
@@ -1272,12 +1338,125 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
 // Hot path: received power in dBm at (px, py). Never below FLOOR_DBM, never NaN.
 const _evalOut = new Float64Array(C_COUNT);
 function computeSignalAt(px, py, maxBounces, scene, mp) {
+  return gainToDbm(computeGainAt(px, py, maxBounces, scene, mp), mp.link_mW);
+}
+// The same, split in two: the total path gain (linear, independent of Tx power and
+// antenna gains) and its conversion to dBm. Heatmap passes store the gain grid, so
+// a change of Tx power or antenna gain is a re-conversion, not a recomputation.
+function computeGainAt(px, py, maxBounces, scene, mp) {
   const o = _evalOut;
   evalPoint(px, py, maxBounces, scene, mp, o);
-  const g = o[0] + o[1] + o[2] + o[3] + o[4];
+  return o[0] + o[1] + o[2] + o[3] + o[4];
+}
+function gainToDbm(g, link_mW) {
   if (!(g > 0)) return FLOOR_DBM;
-  const s = 10 * Math.log10(g * mp.link_mW);
+  const s = 10 * Math.log10(g * link_mW);
   return s > FLOOR_DBM ? s : FLOOR_DBM;
+}
+
+// ----- grid passes -------------------------------------------------------------
+// A wall reflection can reach a receiver only inside the beam that runs from the
+// image point through the wall. For each image the beam is described by three
+// half-planes a*x + b*y + c >= 0 (in front of the wall, and between the two rays
+// through the wall ends, each taken with a generous margin). On one grid row that
+// leaves a range of columns per image, so a cell only looks at the few images
+// whose range includes it. The lists are supersets: every image the full loop
+// would accept is in them, in the same order, so results are bit-identical.
+const BEAM_MARGIN = 1e-3;                 // m added to each wall end (the ray test itself allows 1e-6)
+function beamPlanes(sc, n, ix, iy, iw) {
+  const hp = new Float64Array(n * 9), eP = sc.eP;
+  for (let i = 0; i < n; i++) {
+    const w = iw[i], o = w * 4, q = i * 9;
+    const wx = eP[o], wy = eP[o + 1], nx = eP[o + 2], ny = eP[o + 3], len = sc.eLen[w];
+    const s = (wx - ix[i]) * nx + (wy - iy[i]) * ny;       // how far the image lies behind the wall
+    if (!(s > 0)) { hp[q + 2] = -1; hp[q + 5] = 1; hp[q + 8] = 1; continue; }      // can never pass: empty
+    hp[q] = nx; hp[q + 1] = ny; hp[q + 2] = 1e-6 - (wx * nx + wy * ny);           // receiver in front of the wall
+    if (!(s >= 1e-2)) { hp[q + 5] = 1; hp[q + 8] = 1; continue; }                 // image almost on the wall line: no wedge
+    const ax = wx + BEAM_MARGIN * ny, ay = wy - BEAM_MARGIN * nx;                 // wall start, pushed outwards
+    const bx = wx - (len + BEAM_MARGIN) * ny, by = wy + (len + BEAM_MARGIN) * nx; // wall end, pushed outwards
+    for (let e = 0; e < 2; e++) {
+      const px = e ? bx : ax, py = e ? by : ay, ox = e ? ax : bx, oy = e ? ay : by;
+      let a = -(py - iy[i]), b = px - ix[i];
+      if (a * (ox - ix[i]) + b * (oy - iy[i]) < 0) { a = -a; b = -b; }            // the other wall end is inside
+      const slack = 1e-9 + 1e-9 * (Math.abs(a) + Math.abs(b)) * (1 + Math.abs(ix[i]) + Math.abs(iy[i]));
+      hp[q + 3 + e * 3] = a; hp[q + 4 + e * 3] = b; hp[q + 5 + e * 3] = slack - (a * ix[i] + b * iy[i]);
+    }
+  }
+  return hp;
+}
+// Column range of each image for the row at height wy, as one list per column
+function rowLists(sc, n, hp, wy, bx, bw, gridW, offKey, listKey) {
+  let off = sc[offKey];
+  if (!off || off.length !== gridW + 1) off = sc[offKey] = new Int32Array(gridW + 1);
+  if (!sc.cg0 || sc.cg0.length < n) { sc.cg0 = new Int32Array(n); sc.cg1 = new Int32Array(n); }
+  const g0 = sc.cg0, g1 = sc.cg1, xMax = Math.max(Math.abs(bx), Math.abs(bx + bw)), kx = gridW / bw;
+  off.fill(0);
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    let lo = -Infinity, hi = Infinity, empty = false;
+    for (let q = i * 9, qe = q + 9; q < qe; q += 3) {
+      const a = hp[q], r = -(hp[q + 1] * wy + hp[q + 2]);       // need a * x >= r
+      if (a > 1e-12) { const x = r / a; if (x > lo) lo = x; }
+      else if (a < -1e-12) { const x = r / a; if (x < hi) hi = x; }
+      else if (r > Math.abs(a) * xMax) { empty = true; break; }
+    }
+    let c0 = 0, c1 = gridW - 1;
+    if (!empty) {
+      if (lo > -Infinity) { const c = Math.floor((lo - bx) * kx - 0.5) - 1; if (c > c0) c0 = c; }
+      if (hi < Infinity) { const c = Math.ceil((hi - bx) * kx - 0.5) + 1; if (c < c1) c1 = c; }
+      if (lo !== lo || hi !== hi) { c0 = 0; c1 = gridW - 1; }
+    }
+    if (empty || c0 > c1) { g0[i] = 1; g1[i] = 0; continue; }
+    g0[i] = c0; g1[i] = c1;
+    off[c0]++; total += c1 - c0 + 1;
+    if (c1 + 1 < gridW) off[c1 + 1]--;
+  }
+  // off[c] holds +1 / -1 marks: turn them into start offsets
+  let list = sc[listKey];
+  if (!list || list.length < total) list = sc[listKey] = new Int32Array(Math.max(total, 256) * 2);
+  let run = 0, pos = 0;
+  for (let c = 0; c < gridW; c++) { run += off[c]; off[c] = pos; pos += run; }
+  off[gridW] = pos;
+  // fill in image order, so each column's list is ascending. The start offsets are
+  // advanced while filling and restored afterwards.
+  for (let i = 0; i < n; i++) for (let c = g0[i], ce = g1[i]; c <= ce; c++) list[off[c]++] = i;
+  for (let c = gridW; c > 0; c--) off[c] = off[c - 1];
+  off[0] = 0;
+}
+function rowCandidates(sc, maxBounces, wy, bx, bw, gridW) {
+  const key = sc.rowKey;
+  if (key && key[0] === wy && key[1] === bx && key[2] === bw && key[3] === gridW && key[4] === maxBounces) return;
+  if (!sc.hp1) sc.hp1 = beamPlanes(sc, sc.n1, sc.i1x, sc.i1y, sc.i1w);
+  rowLists(sc, sc.n1, sc.hp1, wy, bx, bw, gridW, 'c1off', 'c1list');
+  if (maxBounces >= 2) {
+    if (!sc.hp2) sc.hp2 = beamPlanes(sc, sc.n2, sc.i2x, sc.i2y, sc.i2w2);
+    rowLists(sc, sc.n2, sc.hp2, wy, bx, bw, gridW, 'c2off', 'c2list');
+  }
+  sc.rowKey = [wy, bx, bw, gridW, maxBounces];
+}
+// Path gain for cells i0 .. i1-1 (row by row, row 0 at the top) of a gridW x gridH
+// grid over the world rectangle (bx, by, bw, bh), written to out[o...]. The cell
+// centre arithmetic here is the single definition used by every pass and by the
+// workers.
+function computeGainCells(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, i0, i1, out, o) {
+  if (maxBounces >= 2 && scene.i2x === null) buildSecondOrder(scene);
+  const cull = scene.n1 + (maxBounces >= 2 ? scene.n2 : 0) >= 12;
+  try {
+    let i = i0;
+    while (i < i1) {
+      const gy = (i / gridW) | 0, rowEnd = Math.min(i1, (gy + 1) * gridW);
+      const wy = by + bh - (gy + 0.5) / gridH * bh;
+      if (cull) rowCandidates(scene, maxBounces, wy, bx, bw, gridW);
+      for (let gx = i - gy * gridW; i < rowEnd; i++, gx++) {
+        if (cull) scene.col = gx;
+        out[o++] = computeGainAt(bx + (gx + 0.5) / gridW * bw, wy, maxBounces, scene, mp);
+      }
+    }
+  } finally { scene.col = -1; }
+  return o;
+}
+function computeGainRows(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, y0, y1, out, o) {
+  return computeGainCells(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, y0 * gridW, y1 * gridW, out, o);
 }
 
 // Detailed result for one point (probe / readout). Not for per-cell use.
@@ -1323,23 +1502,68 @@ const params = Object.assign({}, DEFAULT_PARAMS);
 let modelParams = compileParams(params);
 state.params = params;
 
+// modelRev identifies what a grid was computed from: it goes up whenever the
+// buildings, the transmitter position or a parameter that shapes the path gain
+// changes. Tx power and the two antenna gains do not count (see OFFSET_PARAMS).
+let modelRev = 0, sceneSig = null;
+function sceneSignature() {
+  const bs = state.buildings, a = new Float64Array(4 + bs.length * 6);
+  a[0] = state.antennaX; a[1] = state.antennaY; a[2] = params.buildingHeight_m; a[3] = bs.length;
+  for (let i = 0, o = 4; i < bs.length; i++, o += 6) {
+    const b = bs[i];
+    a[o] = b.x; a[o + 1] = b.y; a[o + 2] = b.w; a[o + 3] = b.h; a[o + 4] = b.angle || 0;
+    a[o + 5] = (typeof b.height === 'number' && b.height > 0) ? b.height : 0;
+  }
+  return a;
+}
+// Rebuilds state.scene if the buildings or the transmitter moved since the last
+// call. Returns true when it did.
 function rebuildSceneCache() {
+  const sig = sceneSignature(), old = sceneSig;
+  if (state.scene && old && old.length === sig.length) {
+    let same = true;
+    for (let i = 0; i < sig.length; i++) if (sig[i] !== old[i]) { same = false; break; }
+    if (same) return false;
+  }
+  sceneSig = sig;
   state.scene = buildScene(state.buildings, state.antennaX, state.antennaY, params);
+  modelRev++;
+  return true;
 }
 
+// Tx power and the antenna gains only scale the result (mp.link_mW). Passes keep
+// the path-gain grid, so these three are applied by converting that grid to dBm
+// again: the same arithmetic as a recomputation, cell for cell, floor included.
+const OFFSET_PARAMS = { txPower_dBm: 1, txGain_dBi: 1, rxGain_dBi: 1 };
+
 function setParams(patch) {
+  const keys = Object.keys(patch);
+  const offsetOnly = keys.length > 0 && keys.every((k) => OFFSET_PARAMS[k] === 1);
+  const oldLink = modelParams.link_mW;
   Object.assign(params, patch);
   modelParams = compileParams(params);
+  if (offsetOnly && !rebuildSceneCache() && applyLinkChange(oldLink)) { syncParamControls(); return; }
+  modelRev++;
   rebuildSceneCache();
   syncParamControls();
   liveUpdate();
 }
 function setParam(name, value) { setParams({ [name]: value }); }
 
-// Detailed breakdown at a world point (see computeBreakdownAt for the fields)
+// Detailed breakdown at a world point (see computeBreakdownAt for the fields).
+// The last few results are kept: a pinned probe or a resting cursor is not
+// evaluated again until the scene, the parameters or the point change.
+const bdCache = [];
 function signalBreakdownAt(wx, wy) {
   if (!state.scene) rebuildSceneCache();
-  return computeBreakdownAt(wx, wy, state.scene, modelParams, 2);
+  for (let i = 0; i < bdCache.length; i++) {
+    const c = bdCache[i];
+    if (c.x === wx && c.y === wy && c.rev === modelRev && c.mp === modelParams && c.scene === state.scene) return c.bd;
+  }
+  const bd = computeBreakdownAt(wx, wy, state.scene, modelParams, 2);
+  if (bdCache.length >= 8) bdCache.shift();
+  bdCache.push({ x: wx, y: wy, rev: modelRev, mp: modelParams, scene: state.scene, bd });
+  return bd;
 }
 
 
@@ -1446,7 +1670,10 @@ function getDisplayGrid() {
   if (excessGrid && excessGridFor === g) return excessGrid;
   const gw = state.heatmapGridW, gh = state.heatmapGridH, b = state.heatmapWorldBounds;
   const mp = state.heatmapMp || modelParams, tx = state.heatmapTx || { x: state.antennaX, y: state.antennaY };
-  const out = new Float32Array(g.length);
+  excessGrid = excessInto(new Float32Array(g.length), g, gw, gh, b, mp, tx); excessGridFor = g;
+  return excessGrid;
+}
+function excessInto(out, g, gw, gh, b, mp, tx) {
   let i = 0;
   for (let gy = 0; gy < gh; gy++) {
     const dy = b.y + b.h - (gy + 0.5) / gh * b.h - tx.y;
@@ -1455,35 +1682,28 @@ function getDisplayGrid() {
       out[i] = freeSpace_dBm(mp, Math.sqrt(dx * dx + dy * dy)) - g[i]; i++;
     }
   }
-  excessGrid = out; excessGridFor = g;
   return out;
 }
 
 // ===== Display: heatmap image =====
 // The value grid is interpolated in dB first and coloured afterwards, at up to
 // screen resolution, so colours never blend across a shadow edge or a wall.
+// A layer is a canvas plus the buffers that are reused while its size is unchanged.
+function makeLayer(canvas) { return { canvas, ctx: canvas.getContext('2d'), img: null, img32: null, X0: null, FX: null }; }
 const heatCanvas = document.createElement('canvas');
-const heatCtx = heatCanvas.getContext('2d');
-let heatImg = null, heatImg32 = null, heatX0 = null, heatFx = null;
-function renderHeatImage() {
-  const g = state.heatmapSignalGrid;
-  if (!g) return;
-  const gw = state.heatmapGridW, gh = state.heatmapGridH;
-  const live = state.heatmapQuality === 'live';
-  const target = live ? 45000 : Math.min(600000, Math.max(60000, viewW * viewH));
+const heatLayer = makeLayer(heatCanvas);
+// V: values to colour. S: signal grid for the no-link test when it is not V itself.
+function paintValues(L, V, S, sameS, gw, gh, target) {
   let k = Math.round(Math.sqrt(target / (gw * gh))); if (k < 1) k = 1; else if (k > 8) k = 8;
   const W = gw * k, H = gh * k;
-  if (!heatImg || heatCanvas.width !== W || heatCanvas.height !== H) {
-    heatCanvas.width = W; heatCanvas.height = H;
-    heatImg = heatCtx.createImageData(W, H);
-    heatImg32 = new Uint32Array(heatImg.data.buffer);
-    heatX0 = new Int32Array(W); heatFx = new Float32Array(W);
+  if (!L.img || L.canvas.width !== W || L.canvas.height !== H) {
+    L.canvas.width = W; L.canvas.height = H;
+    L.img = L.ctx.createImageData(W, H);
+    L.img32 = new Uint32Array(L.img.data.buffer);
+    L.X0 = new Int32Array(W); L.FX = new Float32Array(W);
   }
-  const V = getDisplayGrid();
-  const cov = state.disp.coverage, sens = state.disp.sens;
-  const S = (cov && V !== g) ? g : null;        // separate signal grid for the no-link test
-  const sameS = cov && V === g;
-  const out = heatImg32, X0 = heatX0, FX = heatFx;
+  const sens = state.disp.sens;
+  const out = L.img32, X0 = L.X0, FX = L.FX;
   for (let ox = 0; ox < W; ox++) {
     let u = (ox + 0.5) / k - 0.5; if (u < 0) u = 0; else if (u > gw - 1) u = gw - 1;
     let x0 = u | 0; if (x0 > gw - 2) x0 = gw - 2;
@@ -1511,7 +1731,16 @@ function renderHeatImage() {
       out[o++] = dim ? dimTbl[idx] : colorTbl[idx];
     }
   }
-  heatCtx.putImageData(heatImg, 0, 0);
+  L.ctx.putImageData(L.img, 0, 0);
+}
+function renderHeatImage() {
+  const g = state.heatmapSignalGrid;
+  if (!g) return;
+  const live = state.heatmapQuality === 'live';
+  // A finished pass covers the view plus a margin: same pixel density as before
+  const target = live ? 45000 : Math.min(600000 * PASS_AREA, Math.max(60000, viewW * viewH * PASS_AREA));
+  const V = getDisplayGrid(), cov = state.disp.coverage;
+  paintValues(heatLayer, V, (cov && V !== g) ? g : null, cov && V === g, state.heatmapGridW, state.heatmapGridH, target);
   state.heatmapImage = heatCanvas;
 }
 
@@ -1554,12 +1783,15 @@ function marchLevels(grid, gw, gh, levels, maxJump) {
   }
   return out;
 }
-// Index of the segment that a ray from (ox, oy) at angle `ang` crosses, or -1
-function pickOnRay(segs, ox, oy, ang, minT) {
+// Index of the segment that a ray from (ox, oy) at angle `ang` crosses, or -1.
+// box = [x0, y0, x1, y1] (grid coordinates) limits the search to that rectangle.
+function pickOnRay(segs, ox, oy, ang, minT, box) {
   const dx = Math.cos(ang), dy = Math.sin(ang);
   let best = -1, bs = 1.5;
   for (let i = 0; i < segs.length; i += 4) {
-    const mx = (segs[i] + segs[i + 2]) / 2 - ox, my = (segs[i + 1] + segs[i + 3]) / 2 - oy;
+    const sx = (segs[i] + segs[i + 2]) / 2, sy = (segs[i + 1] + segs[i + 3]) / 2;
+    if (box && (sx < box[0] || sy < box[1] || sx > box[2] || sy > box[3])) continue;
+    const mx = sx - ox, my = sy - oy;
     if (mx * dx + my * dy <= minT) continue;
     const p = Math.abs(mx * dy - my * dx);
     if (p < bs) { bs = p; best = i; }
@@ -1635,9 +1867,15 @@ function buildOverlay() {
   const labels = [];
   const tx = state.heatmapTx || { x: state.antennaX, y: state.antennaY };
   const tgx = (tx.x - b.x) / b.w * gw - 0.5, tgy = (b.y + b.h - tx.y) / b.h * gh - 0.5;
+  // The grid reaches past the view (pass margin): labels go on the part that is on screen
+  const [vwx1, vwy1] = screenToWorld(0, viewH), [vwx2, vwy2] = screenToWorld(viewW, 0);
+  const vis = [Math.max(-0.5, (vwx1 - b.x) / b.w * gw - 0.5), Math.max(-0.5, (b.y + b.h - vwy2) / b.h * gh - 0.5),
+               Math.min(gw - 0.5, (vwx2 - b.x) / b.w * gw - 0.5), Math.min(gh - 0.5, (b.y + b.h - vwy1) / b.h * gh - 0.5)];
+  const visOK = vis[2] - vis[0] > 4 && vis[3] - vis[1] > 4;
+  const lx0 = visOK ? (vis[0] + 0.5) * kx : 0, lx1 = visOK ? (vis[2] + 0.5) * kx : W, ly0 = visOK ? (vis[1] + 0.5) * ky : 0, ly1 = visOK ? (vis[3] + 0.5) * ky : H;
   const wantLabel = (segs, text, angles, bold) => {
     for (const ang of angles) {
-      const i = pickOnRay(segs, tgx, tgy, ang, Math.max(3, 40 * s / kx));
+      const i = pickOnRay(segs, tgx, tgy, ang, Math.max(3, 40 * s / kx), visOK ? vis : null);
       if (i >= 0) labels.push({ x: ((segs[i] + segs[i + 2]) / 2 + 0.5) * kx, y: ((segs[i + 1] + segs[i + 3]) / 2 + 0.5) * ky, text, bold });
     }
   };
@@ -1661,7 +1899,7 @@ function buildOverlay() {
   for (const lb of labels) {
     c.font = (lb.bold ? 'bold ' : '') + Math.round(10.5 * s) + 'px Consolas, Menlo, monospace';
     const tw = c.measureText(lb.text).width + 8 * s, th = 14 * s;
-    const x = Math.max(tw / 2 + 2, Math.min(W - tw / 2 - 2, lb.x)), y = Math.max(th / 2 + 2, Math.min(H - th / 2 - 2, lb.y));
+    const x = Math.max(lx0 + tw / 2 + 2, Math.min(lx1 - tw / 2 - 2, lb.x)), y = Math.max(ly0 + th / 2 + 2, Math.min(ly1 - th / 2 - 2, lb.y));
     if (placed.some((r) => Math.abs(r.x - x) < (r.w + tw) / 2 + 4 * s && Math.abs(r.y - y) < (r.h + th) / 2 + 2 * s)) continue;
     placed.push({ x, y, w: tw, h: th });
     c.fillStyle = 'rgba(10,12,18,0.82)'; c.fillRect(x - tw / 2, y - th / 2, tw, th);
@@ -1670,6 +1908,18 @@ function buildOverlay() {
   c.textBaseline = 'alphabetic';
   state.heatmapImage = ovCanvas;
   ovMode = 'baked';
+  ovBake = { zoom: state.zoom, x: state.viewX, y: state.viewY };
+}
+// The baked layer was drawn for one zoom and one position of the view (line
+// widths, label size, labels placed on the visible part). When the same grid is
+// kept after a pan or zoom, the layer is drawn again once the view has come to
+// rest, if it moved far enough to matter. The grid itself is not touched.
+let ovBake = null;
+function rebakeIfMoved() {
+  if (ovMode !== 'baked' || !ovBake) return;
+  const z = state.zoom / ovBake.zoom;
+  const dx = Math.abs(state.viewX - ovBake.x) * state.zoom, dy = Math.abs(state.viewY - ovBake.y) * state.zoom;
+  if (z > 1.02 || z < 0.98 || dx > 0.1 * viewW || dy > 0.1 * viewH) buildOverlay();
 }
 
 // Rebuild everything that depends on the display settings (not on the grid alone)
@@ -1677,6 +1927,7 @@ function refreshDisplay() {
   rebuildColorTable();
   renderHeatImage();
   buildOverlay();
+  if (fill) { fill = null; viewDirty = true; }   // the gesture fill is repainted on the next frame
   drawLegend();
   if (profile) drawProfile();
   requestRender();
@@ -1684,19 +1935,68 @@ function refreshDisplay() {
 function recolorizeHeatmap() { refreshDisplay(); }
 
 // ===== Heatmap Computation =====
+// Three kinds of grid reach the screen, all through installHeatmap():
+//   live   coarse, one wall bounce, computed on the main thread inside the frame
+//          that draws it, while the scene itself is being dragged
+//   draft  one bounce, half the final resolution   } computed off the main thread
+//   full   two bounces, final resolution           } by the worker pool when there
+//          is one, otherwise in time-boxed slices on the main thread
+// A draft or full grid covers the view plus VIEW_MARGIN on every side and stays
+// anchored to the world: panning and zooming redraw the same image, and nothing is
+// recomputed until the view leaves the grid or is magnified well past its
+// resolution. Where the view sticks out during such a gesture a coarse "fill" grid
+// is drawn around the kept image.
+const VIEW_MARGIN = 0.15;                          // extra width / height on each side of the view
+const PASS_AREA = (1 + 2 * VIEW_MARGIN) * (1 + 2 * VIEW_MARGIN);
+const FULL_ROWS = 360, DRAFT_ROWS = 200;           // rows across the view height for a square view
+const FULL_MIN_CELL_PX = 2;                        // finer than this cannot be told apart on screen (compared on screen and in dB against a 1 px grid)
+const RESCALE_LIMIT = 1.3;                         // a kept grid may be magnified this much before it is redone
+
+// The view rectangle in world coordinates, with a few pixels to spare (live and fill grids)
 function getViewBounds() {
   const [wx1, wy1] = screenToWorld(0, viewH);
   const [wx2, wy2] = screenToWorld(viewW, 0);
   const pad = 5 / state.zoom;
   return { x: wx1 - pad, y: wy1 - pad, w: (wx2 - wx1) + 2 * pad, h: (wy2 - wy1) + 2 * pad };
 }
+// The rectangle a draft or full pass covers: the view plus the margin
+function getPassBounds() {
+  const [wx1, wy1] = screenToWorld(0, viewH);
+  const [wx2, wy2] = screenToWorld(viewW, 0);
+  const mx = (wx2 - wx1) * VIEW_MARGIN + 5 / state.zoom, my = (wy2 - wy1) * VIEW_MARGIN + 5 / state.zoom;
+  return { x: wx1 - mx, y: wy1 - my, w: (wx2 - wx1) + 2 * mx, h: (wy2 - wy1) + 2 * my };
+}
+// Cell size in CSS pixels that a fresh pass of this quality uses for the current view size
+function passCellPx(quality) {
+  const rows = quality === 'draft' ? DRAFT_ROWS : FULL_ROWS, cap = quality === 'draft' ? 300 : 500, lo = quality === 'draft' ? 40 : 80;
+  const aspect = viewW / viewH;
+  const gh = Math.min(rows, Math.max(lo, Math.round(rows / Math.sqrt(aspect))));
+  const gw = Math.min(cap, Math.max(lo, Math.round(gh * aspect)));
+  const px = Math.max(viewW / gw, viewH / gh);
+  return quality === 'draft' ? px : Math.max(FULL_MIN_CELL_PX, px);
+}
+function viewInside(b) {
+  if (!b) return false;
+  const [wx1, wy1] = screenToWorld(0, viewH);
+  const [wx2, wy2] = screenToWorld(viewW, 0);
+  const e = 0.5 / state.zoom;
+  return wx1 >= b.x - e && wy1 >= b.y - e && wx2 <= b.x + b.w + e && wy2 <= b.y + b.h + e;
+}
+// True when a grid over `b` with gridH rows is still good enough for the current view
+function gridServesView(b, gridH, quality) {
+  return viewInside(b) && (b.h / gridH) * state.zoom <= passCellPx(quality) * RESCALE_LIMIT;
+}
+function sameBounds(a, b) { return !!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h; }
 
-// Every finished grid (live, draft or full) goes through here. The display caches
-// that depend on the grid are rebuilt: the excess-loss grid, the coloured heatmap
-// image and the isoline layer. state.heatmapTx / heatmapMp record the transmitter
-// position and compiled parameters the grid was computed with.
+// Every finished grid (live, draft, full, or the gesture fill) goes through here.
+// The display caches that depend on the grid are rebuilt: the excess-loss grid,
+// the smoothed copy for the isolines, the coloured heatmap image and the isoline
+// layer. state.heatmapTx / heatmapMp record the transmitter position and compiled
+// parameters the grid was computed with, state.heatmapRev the model revision.
+// The caller sets state.heatmapGain afterwards when it has the path-gain grid.
 const dispTiming = {};   // last display-build cost per quality, for profiling
 function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
+  if (quality === 'fill') { installFill(signalGrid, gridW, gridH, bounds); return; }
   state.heatmapSignalGrid = signalGrid;
   state.heatmapGridW = gridW;
   state.heatmapGridH = gridH;
@@ -1704,7 +2004,12 @@ function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
   state.heatmapQuality = quality;
   state.heatmapTx = state.scene ? { x: state.scene.ax, y: state.scene.ay } : { x: state.antennaX, y: state.antennaY };
   state.heatmapMp = modelParams;
+  state.heatmapRev = modelRev;
+  state.heatmapGain = null;
+  state.heatmapPartial = 0;
+  fill = null;
   excessGrid = null; excessGridFor = null;
+  smoothSrc = null; smoothOut = null;        // grids may be reused in place
   const t0 = performance.now();
   renderHeatImage();
   const t1 = performance.now();
@@ -1714,110 +2019,461 @@ function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
   else if (profile) profileBox.classList.add('stale');
 }
 
-function startHeatmapCompute(quality) {
-  const bounds = getViewBounds();
-  let gridW, gridH, maxBounces;
-  if (quality === 'draft') {
-    const maxCells = 200, aspect = bounds.w / bounds.h;
-    gridH = Math.min(maxCells, Math.max(40, Math.round(maxCells / Math.sqrt(aspect))));
-    gridW = Math.min(300, Math.max(40, Math.round(gridH * aspect)));
-    maxBounces = 1;
-  } else {
-    const maxCells = 360, aspect = bounds.w / bounds.h;
-    gridH = Math.min(maxCells, Math.max(80, Math.round(maxCells / Math.sqrt(aspect))));
-    gridW = Math.min(500, Math.max(80, Math.round(gridH * aspect)));
-    maxBounces = 2;
+// The gesture fill: a coarse grid over the view, drawn only outside the kept image
+const fillLayer = makeLayer(document.createElement('canvas'));
+let fill = null;          // { bounds } while fillLayer holds a valid image
+let fillExcess = null;
+function installFill(g, gw, gh, bounds) {
+  let V = g;
+  if (state.disp.mode === 'excess') {
+    if (!fillExcess || fillExcess.length !== g.length) fillExcess = new Float32Array(g.length);
+    V = excessInto(fillExcess, g, gw, gh, bounds, modelParams, { x: state.antennaX, y: state.antennaY });
   }
-  const signalGrid = new Float32Array(gridW * gridH);
-  const cs = { quality, bounds, gridW, gridH, maxBounces, signalGrid, currentCell: 0, totalCells: gridW * gridH };
-  state.computeState = cs;
-  setStatus('computing');
-  requestAnimationFrame(() => processHeatmapChunk(cs));
+  const cov = state.disp.coverage;
+  paintValues(fillLayer, V, (cov && V !== g) ? g : null, cov && V === g, gw, gh, 45000);
+  fill = { bounds };
 }
 
-// Works through the grid in time-boxed slices so the page stays responsive on
-// slow devices. The previous heatmap stays on screen until this one is complete.
+function gainGridToDbm(gain, out, link_mW, i0, i1) {
+  for (let i = i0; i < i1; i++) out[i] = gainToDbm(gain[i], link_mW);
+}
+
+// ----- Compute workers -----
+// The draft and full passes run in a small pool of workers so the page never
+// waits for them. The worker script is this page's own model block (cut out of
+// SCRIPT_TEXT, so there is one copy of the model) followed by workerMain().
+// Each worker gets its own copy of the scene (the scene holds per-receiver
+// scratch arrays) and a contiguous share of the rows. It works through its share
+// by itself in bands of about TASK_MS, looking at its messages between bands, so
+// it neither waits for a busy page nor runs on after a pass is cancelled. A
+// worker that finishes early takes over the back half of the largest share left.
+// Results carry the pass generation: anything from an older pass is dropped.
+// If workers cannot be created (some browsers refuse them for local files) or
+// one fails, the passes fall back to time slices on the main thread.
+const TASK_MS = 25, MAX_WORKERS = 4;
+function workerMain() {
+  let job = null, y = 0, end = 0, rowsPer = 2, running = false;
+  const step = () => {
+    running = false;
+    if (!job || y >= end) return;
+    const y0 = y, y1 = Math.min(end, y0 + rowsPer);
+    y = y1;
+    const out = new Float64Array((y1 - y0) * job.gridW);
+    const t0 = performance.now();
+    computeGainRows(job.scene, job.mp, job.maxBounces, job.bx, job.by, job.bw, job.bh, job.gridW, job.gridH, y0, y1, out, 0);
+    const ms = performance.now() - t0;
+    rowsPer = Math.max(1, Math.min(64, rowsPer * 4, Math.round((y1 - y0) * job.taskMs / Math.max(ms, 0.05))));
+    self.postMessage({ t: 'rows', gen: job.gen, y0, y1, ms, buf: out.buffer }, [out.buffer]);
+    kick();
+  };
+  // Between bands the worker lets its message queue run, so "stop" and "trim" get in
+  let post = null;
+  if (typeof MessageChannel !== 'undefined') { const ch = new MessageChannel(); ch.port1.onmessage = step; post = () => ch.port2.postMessage(0); }
+  else post = () => setTimeout(step, 0);
+  const kick = () => { if (!running && job && y < end) { running = true; post(); } };
+  self.onmessage = (e) => {
+    const m = e.data;
+    if (m.t === 'job') { job = m; y = m.y0; end = m.y1; rowsPer = 2; kick(); }
+    else if (m.t === 'more') { if (job && job.gen === m.gen) { y = m.y0; end = m.y1; kick(); } }
+    else if (m.t === 'trim') { if (job && job.gen === m.gen && m.end < end) end = Math.max(y, m.end); }
+    else if (m.t === 'stop') { job = null; y = end = 0; }
+    else if (m.t === 'ping') self.postMessage({ t: 'pong', id: m.id, idle: !running && (!job || y >= end) });
+  };
+}
+function modelSourceText() {
+  const s = SCRIPT_TEXT, END = 'END PROPAGATION' + ' MODEL';
+  const a = s.indexOf('function getBuilding' + 'Center(b)'), b = s.indexOf('function pointIn' + 'ConvexPoly');
+  const c = s.indexOf('// PROPAGATION' + ' MODEL'), e = s.lastIndexOf(END);
+  if (a < 0 || b < a || c < b || e < c) return null;
+  const src = s.slice(a, b) + '\n' + s.slice(c, e) + '\n';
+  return src.indexOf('function computeGainRows(') < 0 ? null : src;
+}
+const pool = { ok: false, proven: false, workers: [], url: null, watchdog: null, why: '', pings: {}, pingId: 0 };
+function poolInit() {
+  try {
+    if (/[?&#]rfworkers=0\b/.test(location.href)) { pool.why = 'disabled'; return; }
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || !window.URL || !URL.createObjectURL) { pool.why = 'unsupported'; return; }
+    const src = modelSourceText();
+    if (!src) { pool.why = 'no model source'; return; }
+    pool.url = URL.createObjectURL(new Blob(["'use strict';\n", src, '(', workerMain.toString(), ')();\n'], { type: 'text/javascript' }));
+    const hc = navigator.hardwareConcurrency || 2;
+    const n = Math.max(2, Math.min(MAX_WORKERS, hc - 1));
+    for (let i = 0; i < n; i++) {
+      const w = { worker: new Worker(pool.url), id: i, next: 0, end: 0 };      // rows next .. end-1 are still owed in the current pass
+      w.worker.onmessage = (e) => poolMessage(w, e.data);
+      w.worker.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); poolFail('worker error'); };
+      w.worker.onmessageerror = () => poolFail('message error');
+      pool.workers.push(w);
+    }
+    pool.ok = true;
+  } catch (err) { poolFail('cannot start'); }
+}
+// Stop using workers for good and carry on with main-thread slices
+function poolFail(why) {
+  const had = pool.ok;
+  pool.ok = false; pool.why = why;
+  clearTimeout(pool.watchdog); pool.watchdog = null;
+  for (const w of pool.workers) { try { w.worker.terminate(); } catch (err) { /* already gone */ } }
+  pool.workers = [];
+  if (pool.url) { try { URL.revokeObjectURL(pool.url); } catch (err) { /* ignore */ } pool.url = null; }
+  const cs = state.computeState;
+  if (had && cs && cs.mode === 'worker') { state.computeState = null; startHeatmapCompute(cs.quality); }
+}
+function poolStart(cs) {
+  const b = cs.bounds, K = pool.workers.length, H = cs.gridH;
+  for (let k = 0; k < K; k++) {
+    const w = pool.workers[k];
+    w.next = Math.floor(k * H / K); w.end = Math.floor((k + 1) * H / K);
+    w.worker.postMessage({ t: 'job', gen: cs.gen, scene: state.scene, mp: modelParams, maxBounces: cs.maxBounces,
+                           bx: b.x, by: b.y, bw: b.w, bh: b.h, gridW: cs.gridW, gridH: H, y0: w.next, y1: w.end, taskMs: TASK_MS });
+  }
+  if (!pool.proven && !pool.watchdog) pool.watchdog = setTimeout(() => { pool.watchdog = null; if (!pool.proven) poolFail('no answer'); }, 6000);
+}
+function poolStop() {
+  if (!pool.ok) return;
+  for (const w of pool.workers) { w.next = w.end = 0; w.worker.postMessage({ t: 'stop' }); }
+}
+// Worker w has finished its rows: give it the back half of the largest share left
+function poolSteal(w, cs) {
+  let v = null, most = 7;                                   // not worth it for a handful of rows
+  for (const o of pool.workers) if (o !== w && o.end - o.next > most) { most = o.end - o.next; v = o; }
+  if (!v) return;
+  const cut = v.end - (most >> 1);
+  w.next = cut; w.end = v.end; v.end = cut;
+  v.worker.postMessage({ t: 'trim', gen: cs.gen, end: cut });
+  w.worker.postMessage({ t: 'more', gen: cs.gen, y0: w.next, y1: w.end });
+}
+function poolMessage(w, m) {
+  if (!pool.ok) return;
+  if (!pool.proven) { pool.proven = true; clearTimeout(pool.watchdog); pool.watchdog = null; }
+  if (m.t === 'pong') { const cb = pool.pings[m.id]; if (cb) cb(w.id, m.idle); return; }
+  const cs = state.computeState;
+  if (m.t !== 'rows' || !cs || cs.mode !== 'worker' || m.gen !== cs.gen) return;      // from a cancelled pass
+  const t0 = performance.now();
+  const gw = cs.gridW, src = new Float64Array(m.buf);
+  for (let y = m.y0; y < m.y1; y++) {
+    if (cs.rowDone[y]) continue;                             // a row can arrive twice after a share was split
+    cs.gain.set(src.subarray((y - m.y0) * gw, (y - m.y0 + 1) * gw), y * gw);
+    cs.rowDone[y] = 1; cs.rowsDone++;
+  }
+  cs.workMs += m.ms;
+  if (m.y0 >= w.next && m.y1 <= w.end) w.next = m.y1;
+  if (cs.rowsDone >= cs.gridH) finishPass(cs);
+  else { if (w.next >= w.end) poolSteal(w, cs); maybePartial(cs); }
+  passSliceDone(cs, t0);
+}
+// For tests: resolves with the number of workers that still have rows to compute
+function poolBusy() {
+  if (!pool.ok) return Promise.resolve(0);
+  return new Promise((res) => {
+    const id = ++pool.pingId; let left = pool.workers.length, busy = 0;
+    pool.pings[id] = (k, idle) => { if (!idle) busy++; if (--left === 0) { delete pool.pings[id]; res(busy); } };
+    for (const w of pool.workers) w.worker.postMessage({ t: 'ping', id });
+  });
+}
+function passSliceDone(cs, t0) {
+  const d = performance.now() - t0;
+  cs.mainMs += d; cs.slices++; if (d > cs.maxSlice) cs.maxSlice = d;
+}
+
+// ----- Passes -----
+let passGen = 0;
+function cancelPass() {
+  const cs = state.computeState;
+  state.computeState = null;          // results of the cancelled pass are recognised by their generation
+  if (cs && cs.mode === 'worker') poolStop();
+  clearTimeout(state.idleTimer); state.idleTimer = null;
+}
+function startHeatmapCompute(quality) {
+  rebuildSceneCache();
+  const bounds = getPassBounds(), px = passCellPx(quality);
+  const gridW = Math.max(8, Math.round(bounds.w * state.zoom / px)), gridH = Math.max(8, Math.round(bounds.h * state.zoom / px));
+  const cs = { quality, bounds, gridW, gridH, maxBounces: quality === 'draft' ? 1 : 2, gen: ++passGen, rev: modelRev,
+               gain: new Float64Array(gridW * gridH), rowDone: new Uint8Array(gridH), rowShown: new Uint8Array(gridH), rowsDone: 0, nextRow: 0,
+               currentCell: 0, totalCells: gridW * gridH, stride: 16,
+               mode: pool.ok ? 'worker' : 'main', t0: performance.now(), partialBusy: false, nextPartialAt: 0, partials: 0,
+               mainMs: 0, workMs: 0, slices: 0, maxSlice: 0 };
+  state.computeState = cs;
+  setStatus('computing');
+  if (PERF) PERF.starts.push({ q: quality, t: cs.t0, mode: cs.mode });
+  if (cs.mode === 'worker') poolStart(cs);
+  else requestAnimationFrame(() => processHeatmapChunk(cs));
+}
+
+// Main-thread fallback: works through the grid in time-boxed slices, one per
+// frame. The clock is read about once a millisecond (the stride between reads
+// follows the measured cost per cell), so a slice ends close to its budget
+// however heavy the scene is.
 const CHUNK_BUDGET_MS = 12;
 function processHeatmapChunk(cs) {
   if (state.computeState !== cs) return; // superseded
   const t0 = performance.now();
-  const gridW = cs.gridW, gridH = cs.gridH, bounds = cs.bounds, total = cs.totalCells;
-  let i = cs.currentCell;
+  const gridW = cs.gridW, gridH = cs.gridH, b = cs.bounds, total = cs.totalCells;
+  const bx = b.x, by = b.y, bw = b.w, bh = b.h, scene = state.scene, mp = modelParams, gain = cs.gain, mb = cs.maxBounces;
+  let i = cs.currentCell, stride = cs.stride, tl = t0;
   while (i < total) {
-    const gx = i % gridW, gy = (i / gridW) | 0;
-    const wx = bounds.x + (gx + 0.5) / gridW * bounds.w;
-    const wy = bounds.y + bounds.h - (gy + 0.5) / gridH * bounds.h;
-    cs.signalGrid[i] = computeSignalAt(wx, wy, cs.maxBounces, state.scene, modelParams);
-    i++;
-    if ((i & 63) === 0 && performance.now() - t0 > CHUNK_BUDGET_MS) break;
+    const j = Math.min(total, i + stride);
+    computeGainCells(scene, mp, mb, bx, by, bw, bh, gridW, gridH, i, j, gain, i);
+    i = j;
+    const t = performance.now(), dt = t - tl;
+    if (dt > 1.5) stride = stride > 1 ? stride >> 1 : 1; else if (dt < 0.4 && stride < 256) stride <<= 1;
+    tl = t;
+    if (t - t0 > CHUNK_BUDGET_MS) break;
   }
-  cs.currentCell = i;
-  if (i >= total) {
-    installHeatmap(cs.signalGrid, gridW, gridH, bounds, cs.quality);
-    state.computeState = null;
-    state.heatmapDirty = false;
-    setStatus('ready');
-    requestRender();
-    if (cs.quality === 'draft') {
-      clearTimeout(state.idleTimer);
-      state.idleTimer = setTimeout(() => { rebuildSceneCache(); startHeatmapCompute('full'); }, 300);
+  cs.currentCell = i; cs.stride = stride;
+  const rows = i >= total ? gridH : (i / gridW) | 0;
+  for (let y = cs.rowsDone; y < rows; y++) cs.rowDone[y] = 1;
+  cs.rowsDone = rows;
+  cs.workMs += performance.now() - t0;
+  if (i >= total) finishPass(cs);
+  else { maybePartial(cs); requestAnimationFrame(() => processHeatmapChunk(cs)); }
+  passSliceDone(cs, t0);
+}
+
+function finishPass(cs) {
+  if (cs.rev !== modelRev) { scheduleCompute('draft'); return; }     // cannot normally happen: scene changes cancel the pass
+  const t0 = performance.now();
+  const sig = new Float32Array(cs.totalCells);
+  gainGridToDbm(cs.gain, sig, modelParams.link_mW, 0, cs.totalCells);
+  state.computeState = null;
+  installHeatmap(sig, cs.gridW, cs.gridH, cs.bounds, cs.quality);
+  state.heatmapGain = cs.gain;
+  state.heatmapDirty = false;
+  viewDirty = !viewInside(cs.bounds);        // the view moved on while the pass ran: fill around it
+  const now = performance.now();
+  if (PERF) PERF.passes.push({ q: cs.quality, mode: cs.mode, gridW: cs.gridW, gridH: cs.gridH, cells: cs.totalCells, wall: now - cs.t0,
+    cpu: cs.mainMs + (now - t0), work: cs.workMs, chunks: cs.slices, maxChunk: Math.max(cs.maxSlice, now - t0), install: now - t0, partials: cs.partials, tEnd: now });
+  if (cs.quality === 'draft') {
+    // Workers: go straight on to the full pass. Main thread: leave a pause so input gets in first.
+    if (pool.ok) startHeatmapCompute('full');
+    else { clearTimeout(state.idleTimer); state.idleTimer = setTimeout(() => { state.idleTimer = null; startHeatmapCompute('full'); }, 300); }
+  }
+  setStatus(state.computeState ? 'computing' : 'ready');
+  requestRender();
+  if (!state.computeState && !state.idleTimer && settleTimer === null && !gridServesView(cs.bounds, cs.gridH, 'full')) viewChanged();
+}
+
+// Progressive display of a long full pass: now and then the rows finished so far
+// are shown, on top of the draft resampled to the final grid. It counts as a
+// preview (quality 'draft') until the pass completes. Showing one costs a display
+// rebuild and a repaint, so the next one waits several times as long as the last
+// one took from start to painted frame, and none is shown when the pass is
+// about to finish anyway.
+const PARTIAL_FIRST_MS = 400, PARTIAL_COST_FACTOR = 6;
+function maybePartial(cs) {
+  if (cs.quality !== 'full' || cs.partialBusy) return;
+  const now = performance.now(), elapsed = now - cs.t0;
+  if (elapsed < PARTIAL_FIRST_MS || now < cs.nextPartialAt || cs.rowsDone < 1) return;
+  const remaining = elapsed * (cs.gridH - cs.rowsDone) / cs.rowsDone;
+  if (remaining < Math.max(300, 0.75 * (cs.nextPartialAt > 0 ? cs.nextPartialAt - cs.partialStart : PARTIAL_FIRST_MS))) return;
+  partialInstall(cs);
+}
+function partialInstall(cs) {
+  const P = state.heatmapSignalGrid, pb = state.heatmapWorldBounds, b = cs.bounds;
+  if (!P || state.heatmapRev !== cs.rev || state.heatmapQuality !== 'draft') return;
+  const t0 = performance.now();
+  const gw = cs.gridW, gh = cs.gridH, link = modelParams.link_mW;
+  let sig;
+  if (state.heatmapPartial === cs.gen) sig = P;                    // our own earlier partial: add the new rows in place
+  else {
+    const e = 1e-9 * (Math.abs(b.w) + Math.abs(b.h));
+    if (!(pb.x <= b.x + e && pb.y <= b.y + e && pb.x + pb.w >= b.x + b.w - e && pb.y + pb.h >= b.y + b.h - e)) return;   // the draft must cover the pass
+    sig = resampleGrid(P, state.heatmapGridW, state.heatmapGridH, pb, gw, gh, b);
+    cs.rowShown.fill(0);
+  }
+  for (let y = 0; y < gh; y++) {
+    if (cs.rowDone[y] && !cs.rowShown[y]) { gainGridToDbm(cs.gain, sig, link, y * gw, (y + 1) * gw); cs.rowShown[y] = 1; }
+  }
+  installHeatmap(sig, gw, gh, b, 'draft');
+  state.heatmapPartial = cs.gen;
+  cs.partials++;
+  const t1 = performance.now();
+  if (PERF) PERF.passes.push({ q: 'draft', partial: true, mode: cs.mode, gridW: gw, gridH: gh, cells: cs.totalCells, rows: cs.rowsDone, wall: t1 - cs.t0, install: t1 - t0, tEnd: t1 });
+  setStatus('computing');
+  requestRender();
+  // The cost that matters runs until the frame showing it has been painted
+  cs.partialBusy = true; cs.partialStart = t0; cs.nextPartialAt = Infinity;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const t = performance.now();
+    cs.partialBusy = false; cs.nextPartialAt = t + Math.max(PARTIAL_FIRST_MS, PARTIAL_COST_FACTOR * (t - t0));
+  }));
+}
+// Bilinear resampling (in dB) of grid P over rectangle pb onto a gw x gh grid over b
+function resampleGrid(P, pw, ph, pb, gw, gh, b) {
+  const out = new Float32Array(gw * gh);
+  const X0 = new Int32Array(gw), FX = new Float32Array(gw);
+  for (let x = 0; x < gw; x++) {
+    let u = ((b.x + (x + 0.5) / gw * b.w) - pb.x) / pb.w * pw - 0.5;
+    if (u < 0) u = 0; else if (u > pw - 1) u = pw - 1;
+    let x0 = u | 0; if (x0 > pw - 2) x0 = pw - 2;
+    X0[x] = x0; FX[x] = u - x0;
+  }
+  let o = 0;
+  for (let y = 0; y < gh; y++) {
+    let v = ((pb.y + pb.h) - (b.y + b.h - (y + 0.5) / gh * b.h)) / pb.h * ph - 0.5;
+    if (v < 0) v = 0; else if (v > ph - 1) v = ph - 1;
+    let y0 = v | 0; if (y0 > ph - 2) y0 = ph - 2;
+    const fy = v - y0, r0 = y0 * pw, r1 = r0 + pw;
+    for (let x = 0; x < gw; x++) {
+      const x0 = X0[x], fx = FX[x];
+      const a = P[r0 + x0], c = P[r1 + x0];
+      const top = a + (P[r0 + x0 + 1] - a) * fx, bot = c + (P[r1 + x0 + 1] - c) * fx;
+      out[o++] = top + (bot - top) * fy;
     }
-  } else {
-    requestAnimationFrame(() => processHeatmapChunk(cs));
   }
+  return out;
+}
+
+// Tx power or an antenna gain changed (mp.link_mW): convert the kept path-gain
+// grid again instead of recomputing. Returns false when there is nothing exact
+// to convert, in which case the caller recomputes.
+function applyLinkChange(oldLink) {
+  const cs = state.computeState, link = modelParams.link_mW;
+  const g = state.heatmapSignalGrid, gain = state.heatmapGain;
+  if (g && gain && state.heatmapRev === modelRev && gain.length === g.length) {
+    const q = state.heatmapQuality, sig = new Float32Array(g.length);
+    gainGridToDbm(gain, sig, link, 0, sig.length);
+    installHeatmap(sig, state.heatmapGridW, state.heatmapGridH, state.heatmapWorldBounds, q);
+    state.heatmapGain = gain;
+  } else if (g && cs && cs.rev === modelRev && state.heatmapPartial === cs.gen && state.heatmapRev === modelRev) {
+    // A partly finished full pass is on screen. Its finished rows are converted
+    // exactly; the rows still showing the draft are shifted (preview only).
+    const d = 10 * Math.log10(link / oldLink);
+    for (let i = 0; i < g.length; i++) { const v = g[i] + d; g[i] = v > FLOOR_DBM ? v : FLOOR_DBM; }
+    cs.rowShown.fill(0);
+    partialInstall(cs);
+  } else return false;
+  // Passes compute path gain only, so one that is running simply carries on.
+  if (!cs && !state.idleTimer && settleTimer === null && !liveRequested && state.heatmapQuality === 'full' &&
+      !gridServesView(state.heatmapWorldBounds, state.heatmapGridH, 'full')) viewChanged();
+  viewDirty = viewDirty || !viewInside(state.heatmapWorldBounds);
+  requestRender();
+  return true;
 }
 
 function scheduleCompute(quality) {
-  state.computeState = null;
-  clearTimeout(state.idleTimer);
-  clearTimeout(settleTimer);
-  liveRequested = false;
-
-  rebuildSceneCache();
+  cancelPass();
+  clearTimeout(settleTimer); settleTimer = null;
+  liveRequested = false; viewDirty = false; resizePending = false;
   if (quality === 'draft') startHeatmapCompute('draft');
-  else { state.idleTimer = setTimeout(() => { rebuildSceneCache(); startHeatmapCompute('full'); }, 300); }
+  else { state.idleTimer = setTimeout(() => { state.idleTimer = null; startHeatmapCompute('full'); }, 300); }
 }
 
 // ===== Live (in-gesture) heatmap =====
-// While something is being dragged, pinched or scrolled, a coarse first-order
-// heatmap is computed synchronously once per frame. Its cell count adapts to
-// the device so a frame stays cheap. When input settles, the normal
-// draft -> full passes run.
-let liveCells = 3000, liveRequested = false, settleTimer = null;
+// While the scene is being changed (a building or the transmitter dragged, a
+// model slider moved) a coarse first-order heatmap is computed synchronously
+// once per frame, so the picture and the thing being dragged never disagree. It
+// stays on the main thread for that reason: a worker's answer would arrive a
+// frame late. Its cell count adapts to the device so a frame stays cheap. When
+// input settles, the normal draft -> full passes run.
+let liveCells = 3000, liveRequested = false, viewDirty = false, settleTimer = null;
+let resizePending = false;        // the canvas changed size: recompute once it has settled, whatever the kept image covers
 const LIVE_BUDGET_MS = 10, LIVE_MIN_CELLS = 900, LIVE_MAX_CELLS = 9000;
-
-function computeLive() {
-  const t0 = performance.now();
+// Two buffers per use, swapped every frame: the one on screen is never written to
+const liveBufs = { sig: [null, null], gain: [null, null], fill: [null, null], fillGain: [null, null] };
+function liveBuf(kind, n, Type, avoid) {
+  const pair = liveBufs[kind];
+  let k = (pair[0] && pair[0] === avoid) ? 1 : 0;
+  if (!pair[k] || pair[k].length !== n) pair[k] = new Type(n);
+  return pair[k];
+}
+// Coarse one-bounce grid over the view. With `keep`, cells well inside that
+// rectangle are skipped (they are hidden behind the kept image).
+function coarseGrid(sigKind, gainKind, keep) {
   rebuildSceneCache();
   const bounds = getViewBounds();
   const aspect = bounds.w / bounds.h;
   const gridH = Math.max(8, Math.round(Math.sqrt(liveCells / aspect)));
   const gridW = Math.max(8, Math.round(gridH * aspect));
-  const grid = new Float32Array(gridW * gridH);
+  const n = gridW * gridH;
+  const grid = liveBuf(sigKind, n, Float32Array, state.heatmapSignalGrid), gain = liveBuf(gainKind, n, Float64Array, state.heatmapGain);
   const scene = state.scene, mp = modelParams;
-  let i = 0;
-  for (let gy = 0; gy < gridH; gy++) {
-    const wy = bounds.y + bounds.h - (gy + 0.5) / gridH * bounds.h;
-    for (let gx = 0; gx < gridW; gx++) {
-      grid[i++] = computeSignalAt(bounds.x + (gx + 0.5) / gridW * bounds.w, wy, 1, scene, mp);
+  const t0 = performance.now();
+  let done = n;
+  if (!keep) computeGainRows(scene, mp, 1, bounds.x, bounds.y, bounds.w, bounds.h, gridW, gridH, 0, gridH, gain, 0);
+  else {
+    const cw = bounds.w / gridW, ch = bounds.h / gridH;
+    const kx0 = keep.x + 2 * cw, kx1 = keep.x + keep.w - 2 * cw, ky0 = keep.y + 2 * ch, ky1 = keep.y + keep.h - 2 * ch;
+    done = 0;
+    for (let gy = 0; gy < gridH; gy++) {
+      const wy = bounds.y + bounds.h - (gy + 0.5) / gridH * bounds.h, r = gy * gridW;
+      let xa = gridW, xb = gridW;                     // columns xa .. xb-1 are hidden
+      if (wy > ky0 && wy < ky1) {
+        xa = Math.max(0, Math.ceil((kx0 - bounds.x) / cw - 0.5) + 1); xb = Math.min(gridW, Math.floor((kx1 - bounds.x) / cw - 0.5));
+        if (xb <= xa) { xa = gridW; xb = gridW; }
+      }
+      if (xa > 0) computeGainCells(scene, mp, 1, bounds.x, bounds.y, bounds.w, bounds.h, gridW, gridH, r, r + Math.min(xa, gridW), gain, r);
+      for (let x = xa; x < xb; x++) gain[r + x] = 0;
+      if (xb < gridW) computeGainCells(scene, mp, 1, bounds.x, bounds.y, bounds.w, bounds.h, gridW, gridH, r + xb, r + gridW, gain, r + xb);
+      done += gridW - (xb - xa);
     }
   }
-  const dt = Math.max(0.5, performance.now() - t0);   // model time only: display work is not charged to the budget
-  installHeatmap(grid, gridW, gridH, bounds, 'live');
-  const target = liveCells * LIVE_BUDGET_MS / dt;
-  liveCells = Math.max(LIVE_MIN_CELLS, Math.min(LIVE_MAX_CELLS, 0.6 * liveCells + 0.4 * target));
+  const dt = Math.max(0.05, performance.now() - t0);   // model time only: display work is not charged to the budget
+  gainGridToDbm(gain, grid, mp.link_mW, 0, n);
+  // cells per frame the device can afford
+  const target = LIVE_BUDGET_MS * Math.max(1, done) / dt;
+  if (done >= 200) liveCells = Math.max(LIVE_MIN_CELLS, Math.min(LIVE_MAX_CELLS, 0.6 * liveCells + 0.4 * target));
+  return { grid, gain, gridW, gridH, bounds, dt, done };
+}
+function computeLive() {
+  const r = coarseGrid('sig', 'gain', null);
+  const t0 = performance.now();
+  installHeatmap(r.grid, r.gridW, r.gridH, r.bounds, 'live');
+  state.heatmapGain = r.gain;
+  if (PERF) PERF.live.push({ cells: r.gridW * r.gridH, model: r.dt, install: performance.now() - t0 });
+}
+// The view changed (pan, zoom, resize) but the scene did not. Keep the image; if
+// the view now reaches past it, draw a coarse fill around it for this frame.
+function updateViewFill() {
+  const cur = !!state.heatmapSignalGrid && state.heatmapRev === modelRev && !rebuildSceneCache();
+  if (!cur || state.heatmapQuality === 'live') {
+    if (!cur || !viewInside(state.heatmapWorldBounds)) computeLive();
+    return;
+  }
+  if (viewInside(state.heatmapWorldBounds)) { fill = null; return; }
+  const r = coarseGrid('fill', 'fillGain', state.heatmapWorldBounds);
+  const t0 = performance.now();
+  installHeatmap(r.grid, r.gridW, r.gridH, r.bounds, 'fill');
+  if (PERF) PERF.fills.push({ cells: r.gridW * r.gridH, done: r.done, model: r.dt, install: performance.now() - t0 });
 }
 
-// Call whenever the view or the scene changes during continuous input.
+// Call whenever the scene or a model parameter changes during continuous input.
 function liveUpdate() {
-  state.computeState = null;
-  clearTimeout(state.idleTimer);
+  cancelPass();
   clearTimeout(settleTimer);
   liveRequested = true;
   setStatus('computing');
   requestRender();
-  settleTimer = setTimeout(() => scheduleCompute('draft'), 250);
+  settleTimer = setTimeout(() => { settleTimer = null; scheduleCompute('draft'); }, 250);
 }
+// Call whenever only the view changes (pan, pinch, wheel, resize).
+function viewChanged(resized) {
+  const cs = state.computeState;
+  if (resized) { resizePending = true; cancelPass(); }
+  else if (cs && !(cs.rev === modelRev && gridServesView(cs.bounds, cs.gridH, cs.quality))) cancelPass();
+  else if (!cs && state.idleTimer) { clearTimeout(state.idleTimer); state.idleTimer = null; }
+  if (liveRequested) { liveUpdate(); return; }        // the scene is changing as well
+  viewDirty = true;
+  if (!state.computeState && (resizePending || !viewSettled())) setStatus('computing');
+  requestRender();
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(settleView, 250);
+}
+// The image on screen is final for the current scene and good enough for the current view
+function viewSettled() {
+  return !!state.heatmapSignalGrid && state.heatmapRev === modelRev && state.heatmapQuality === 'full' &&
+         gridServesView(state.heatmapWorldBounds, state.heatmapGridH, 'full');
+}
+// Input has stopped (or the finger lifted): recompute only if the kept image no longer serves the view
+function settleView() {
+  clearTimeout(settleTimer); settleTimer = null;
+  if (liveRequested || resizePending) { scheduleCompute('draft'); return; }
+  if (state.computeState) { requestRender(); return; }        // a pass that still fits the view is on its way
+  if (viewSettled()) { fill = null; viewDirty = false; rebakeIfMoved(); setStatus('ready'); requestRender(); return; }
+  scheduleCompute('draft');
+}
+// True while the picture is being moved: frames are drawn with cheaper image smoothing
+function interacting() { return !!pinch || !!(gesture && gesture.moved) || settleTimer !== null; }
 
 // Status chip. Amber while what is on screen is still a preview (coarser grid,
 // one wall bounce); it turns green and fades out once the final pass is shown.
@@ -1838,15 +2494,17 @@ function requestRender() {
   if (!renderRequested) { renderRequested = true; requestAnimationFrame(render); }
 }
 
-// Breakdown at each pinned probe, refreshed once per frame
+// Breakdown at each pinned probe for the frame being drawn
 let probeBd = [];
 
 function render() {
   renderRequested = false;
-  if (liveRequested) { liveRequested = false; computeLive(); }
+  const tr0 = PERF ? performance.now() : 0;
+  if (liveRequested) { liveRequested = false; viewDirty = false; computeLive(); }
+  else if (viewDirty) { viewDirty = false; updateViewFill(); }
   measureOverlays(false);
   if (!state.scene) rebuildSceneCache();
-  probeBd = state.probes.map((p) => computeBreakdownAt(p.x, p.y, state.scene, modelParams, 2));
+  probeBd = state.probes.map((p) => signalBreakdownAt(p.x, p.y));     // cached while nothing changes
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0a0a12';
   ctx.fillRect(0, 0, viewW, viewH);
@@ -1862,6 +2520,7 @@ function render() {
   updateReadout();
   updateUI();
   updateDodging();
+  if (PERF) PERF.renders.push({ t: tr0, dt: performance.now() - tr0 });
 }
 
 // Text that stays readable on any heatmap colour: light fill, dark outline
@@ -1977,7 +2636,19 @@ function drawHeatmap() {
   const b = state.heatmapWorldBounds;
   const [sx1, sy1] = worldToScreen(b.x, b.y + b.h);
   const [sx2, sy2] = worldToScreen(b.x + b.w, b.y);
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  // While the picture is moving a frame uses plain bilinear scaling; the frame
+  // drawn once input has settled uses the best the browser offers.
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = interacting() ? 'low' : 'high';
+  if (fill && (sx1 > 0 || sy1 > 0 || sx2 < viewW || sy2 < viewH)) {
+    // coarse fill, only where the kept image does not reach
+    const f = fill.bounds;
+    const [fx1, fy1] = worldToScreen(f.x, f.y + f.h);
+    const [fx2, fy2] = worldToScreen(f.x + f.w, f.y);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, viewW, viewH); ctx.rect(sx1, sy1, sx2 - sx1, sy2 - sy1); ctx.clip('evenodd');
+    ctx.drawImage(fillLayer.canvas, fx1, fy1, fx2 - fx1, fy2 - fy1);
+    ctx.restore();
+  }
   ctx.drawImage(state.heatmapImage, sx1, sy1, sx2 - sx1, sy2 - sy1);
   if (ovMode === 'vector' && ovSegs) {
     const kx = (sx2 - sx1) / ovSegs.gw, ky = (sy2 - sy1) / ovSegs.gh;
@@ -2636,7 +3307,7 @@ function applyGestureMove(g, sx, sy) {
   if (g.type === 'pan') {
     state.viewX = g.viewX0 - (sx - g.startX) / state.zoom;
     state.viewY = g.viewY0 + (sy - g.startY) / state.zoom;
-    liveUpdate();
+    viewChanged();
   } else if (g.type === 'probe') {
     state.probe.x = wx + g.offX; state.probe.y = wy + g.offY;
     setReadoutPoint(state.probe.x, state.probe.y);
@@ -2766,7 +3437,7 @@ function finishGesture(g, cancelled) {
   state.resizeEdge = null; state.resizeOrigRect = null;
   state.mode = state.adding ? 'addBuilding' : 'idle';
   canvas.style.cursor = state.adding ? 'copy' : 'crosshair';
-  if (changedScene) scheduleCompute('draft');
+  if (changedScene) { if (g.type === 'pan') settleView(); else scheduleCompute('draft'); }
   // On touch there is no hover: fall back to the probe (if any) for the readout
   if (g.isTouch && state.probe) setReadoutPoint(state.probe.x, state.probe.y);
   if (g.moved && state.probes.length) { updateProbePanel(); if (state.disp.profile) computeProfile(); }
@@ -2793,7 +3464,7 @@ function updatePinch() {
   // Keep the world point that was under the pinch centre under it
   state.viewX = pinch.wx - (cx - viewW / 2) / z;
   state.viewY = pinch.wy + (cy - viewH / 2) / z;
-  liveUpdate();
+  viewChanged();
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -2870,7 +3541,7 @@ function onPointerEnd(e) {
     if (pointers.size < 2) {
       pinch = null;
       state.mode = state.adding ? 'addBuilding' : 'idle';
-      scheduleCompute('draft'); requestRender();
+      settleView(); requestRender();
       // A finger that stays down carries on as a pan
       if (pointers.size === 1) {
         const [id, p] = Array.from(pointers.entries())[0];
@@ -2904,7 +3575,7 @@ canvas.addEventListener('wheel', (e) => {
   state.viewX = wx - (wx - state.viewX) / ratio;
   state.viewY = wy - (wy - state.viewY) / ratio;
   state.zoom = newZoom;
-  liveUpdate();
+  viewChanged();
 }, { passive: false });
 
 // Keep the browser's own touch behaviours (scroll, pull to refresh, page pinch
@@ -2951,7 +3622,8 @@ for (const el of paramControls) {
   const key = el.dataset.param;
   const read = () => (el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value));
   el.addEventListener(el.type === 'range' ? 'input' : 'change', () => setParam(key, read()));
-  if (el.type === 'range') el.addEventListener('change', () => scheduleCompute('draft'));
+  // releasing a slider starts the final passes at once (the offset-only ones never need a pass)
+  if (el.type === 'range') el.addEventListener('change', () => { if (!OFFSET_PARAMS[key] || liveRequested || settleTimer !== null) scheduleCompute('draft'); });
 }
 heatOpacitySlider.addEventListener('input', () => {
   state.heatOpacity = parseInt(heatOpacitySlider.value) / 100;
@@ -3067,6 +3739,7 @@ function init() {
   state.probe = null;
   state.readoutPt = null;
   rebuildSceneCache();
+  poolInit();
   syncParamControls();
   rebuildColorTable();
   syncRangeControls();
@@ -3074,6 +3747,7 @@ function init() {
   resizeCanvas();
   // Fit the default scene on phone-sized screens (desktop keeps the original zoom of 5)
   if (Math.min(viewW, viewH) < 600) state.zoom = Math.max(1.5, Math.min(5, Math.min(viewW, viewH) / 190));
+  booting = false;
   computeLive();          // something on screen right away
   scheduleCompute('draft');
   requestRender();
@@ -3096,6 +3770,11 @@ window._simView = {
   profile: () => profile, lastReadout: () => lastReadout, legendGeom: () => legendGeom,
   heatCanvas, overlayCanvas: ovCanvas, overlayValid: () => ovMode !== 'none', overlayMode: () => ovMode, overlayRects: () => ovRects,
   valueColorCss, freeSpace_dBm, timing: dispTiming,
+  // how the passes are computed: { mode: 'worker' | 'main', workers, busy, why }
+  computeInfo: () => ({ mode: pool.ok ? 'worker' : 'main', workers: pool.workers.length, busy: state.computeState ? pool.workers.filter((w) => w.next < w.end).length : 0,
+                        proven: pool.proven, why: pool.why, generation: passGen, modelRev, fill: !!fill, interacting: interacting() }),
+  failWorkers: () => poolFail('test'), workersBusy: poolBusy,
+  passBounds: getPassBounds, viewSettled,
 };
 window._worldToScreen = worldToScreen;
 window._rotHandlePos = (i) => getRotationHandlePos(state.buildings[i]);
