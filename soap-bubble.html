@@ -107,6 +107,8 @@ details b{color:var(--ink);font-weight:500}
 
   <div class="group">
     <h2>Film</h2>
+    <div class="row"><label for="sides">Sides</label><output id="o-sides"></output>
+      <input type="range" id="sides" min="0" max="19" step="1"></div>
     <div class="row"><label for="mean">Thickness at the equator</label><output id="o-mean"></output>
       <input type="range" id="mean" min="20" max="1500" step="1"></div>
     <div class="row"><label for="grav">Drainage (thin top, thick bottom)</label><output id="o-grav"></output>
@@ -139,6 +141,9 @@ details b{color:var(--ink);font-weight:500}
     <summary>What is physically modelled</summary>
     <p><b>Colour.</b> Each point of the film is an air–water–air layer. Reflectance comes from the Airy formula, which sums every internal bounce, with Fresnel coefficients at the true angle of incidence and the measured dispersion of water shifted to your chosen index. The light is unpolarized: its two polarizations are traced separately through all three film crossings and averaged. The spectrum is integrated from 380 to 780 nm under a 6500 K blackbody light, weighted by the CIE 1931 observer (Wyman's analytic fit), then converted to sRGB. Colours outside the sRGB gamut are desaturated to fit, and highlights brighter than the display are dimmed without changing hue.</p>
     <p><b>View.</b> The bubble is ray-traced: you see the front surface, the inverted reflection off the inside of the back surface, and the backdrop behind. Later bounces between the walls are left out. The light and walls are reflected but never drawn directly. The room is a box with one ceiling fixture; walls and basin are matte surfaces lit by it plus a constant bounce term. The wall sliders scale the walls against the ceiling and shift their light toward one wall while keeping the four-wall total the same. Everything in the room is neutral grey, so the film supplies all the colour.</p>
+    <p><b>Sides.</b> With a finite number of sides the bubble is a convex polyhedron whose flat faces are spread as evenly as possible, sized to hold the same volume as the sphere unless that would not fit the view. A real soap film only holds flat faces on a wire frame, so read this as a film stretched on such a frame. Everything is then computed on the flat faces themselves:</p>
+    <p>Each face reflects like a flat mirror, with its own angle of view at each of the three film crossings. The flow is solved with distances measured along the faces and velocities unfolded across edges. Gravity acts along each face by its slope, so a level top face does not drain at all and a vertical face drains fastest. Where draining film comes over an edge onto a face of different slope, its thickness changes so the flux across the edge is continuous. The burst edge travels at the Taylor–Culick speed along the faces. Flat film has no curvature, so there is no excess pressure and no air jet, and the droplet size no longer follows the curved-film scaling: it is a Rayleigh–Plateau estimate (about 165 times the film thickness) that I derived for this page and is good to an order of magnitude at best.</p>
+    <p>Not captured with flat sides: the suction of liquid into the edges (Plateau borders), which dominates drainage in real foams; liquid that reaches the lower edge of a face is simply lost; and the solver's grid is still laid out by direction from the centre, so resolution is coarser toward the corners.</p>
     <p><b>Flow.</b> The film is a two-dimensional incompressible fluid on the sphere, solved every frame on a cube-mapped grid. Thickness is carried by the flow. Patches thicker than the average at their height are heavier and sink, thinner ones rise, air drafts stir the film, and air drag slows it. Outside bubble mode the film relaxes slowly toward the profile set by the thickness and drainage sliders. The grid limits how fine the swirls can be, so very high zoom looks soft.</p>
     <p><b>Bubble mode.</b> Thickness evolves by lubrication theory: liquid runs downhill inside the film with a flux proportional to the cube of the thickness, so thick film drains fast and thin film lingers, and the top thins roughly as one over the square root of time. Evaporation removes a fixed thickness per second everywhere. The film cannot get thinner than a 4.5 nm Newton black film, and the bubble bursts when its thinnest point falls below 6 nm. The drainage law is physical but its rate is not: real films drain thousands of times faster than the rigid-surface formula because their surfaces move, so the rate is set by the slider and tuned by eye. Surface-tension (Marangoni) stresses are not modelled.</p>
     <p><b>Burst.</b> The hole opens at the thinnest point of the film as measured at that instant, or where you tap the bubble in bubble mode. Its edge retracts at the Taylor–Culick speed, √(2σ/ρh), so it races through thin film and crawls through thick film. The time the edge reaches every point is found by solving the eikonal equation on the sphere, which gives the true uneven shape of the hole. A real burst lasts a few milliseconds; the slow motion slider stretches that out, and the film's own flow is frozen meanwhile because it is thousands of times slower.</p>
@@ -163,9 +168,9 @@ details b{color:var(--ink);font-weight:500}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const DEF={mean:620,grav:0.55,turb:0.1,scale:2.2,speed:1,n:1.333,life:false,wb:true,ev:0,flow:1,wall:1,side:0,slow:1000,drainK:1,evap:8,
+const DEF={mean:620,grav:0.55,turb:0.1,scale:2.2,speed:1,n:1.333,sides:0,life:false,wb:true,ev:0,flow:1,wall:1,side:0,slow:1000,drainK:1,evap:8,
   zoom:1,panX:0,panY:0,yaw:0.35,pitch:0.12,panMode:false,paused:matchMedia("(prefers-reduced-motion:reduce)").matches,shut:false};
-const LIMIT={mean:[20,1500],grav:[0,2.5],turb:[0,1],scale:[0.5,6],speed:[0,3],n:[1.3,1.5],wall:[0,3],side:[0,1],slow:[1,5000],drainK:[0,3],evap:[0,40],ev:[-3,4],flow:[0,1],
+const LIMIT={mean:[20,1500],grav:[0,2.5],turb:[0,1],scale:[0.5,6],speed:[0,3],n:[1.3,1.5],sides:[0,128],wall:[0,3],side:[0,1],slow:[1,5000],drainK:[0,3],evap:[0,40],ev:[-3,4],flow:[0,1],
   zoom:[1,24],panX:[-1,1],panY:[-1,1],yaw:[-1e4,1e4],pitch:[-1.5,1.5]};
 const PRESETS={
   fresh:{mean:620,grav:0.55,turb:0.7,scale:2.2,speed:1},
@@ -266,21 +271,21 @@ vec3 vn3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*f*(f*(f*6.-15.)+10.);const vec
 float fbm(vec3 p,float oct){float a=.5,s=0.;for(int i=0;i<10;i++){float w=clamp(oct-float(i),0.,1.);if(w<=0.)break;s+=a*w*vn(p);p=p*2.03+vec3(17.1,3.7,9.2);a*=.5;}return s*1.7;}
 // thickness relative to the equator: drainage profile stirred by a procedural flow
 uniform float uGrav,uTurb,uScale;
-float procTau(vec3 p,float t,float oct){
+float procTau(vec3 p,float Y,float t,float oct){
   vec3 q=p*uScale;
   q+=uTurb*1.3*vn3(q*.6+vec3(0.,t*.15,0.));
   q+=uTurb*.6*vn3(q*1.7-vec3(t*.1,0.,t*.07)+7.3);
   float n=fbm(q-vec3(0.,t*.05,0.),oct);
-  return exp(-uGrav*(p.y+uTurb*.9*n))*(1.+.35*uTurb*n);
+  return exp(-uGrav*(Y+uTurb*.9*n))*(1.+.35*uTurb*n);
 }`;
 const FS=`#version 300 es
 precision highp float;precision highp sampler2D;precision highp samplerCube;
 uniform vec2 uRes,uPan,uPolW;uniform vec3 uRo,uR,uU,uF;uniform mat3 uLightM;
-uniform float uT,uZoom,uMean,uExp,uOct,uWall,uSide,uBt;uniform samplerCube uBurst;uniform int uFluid;uniform sampler2D uLutS,uLutP;uniform samplerCube uThick;
+uniform float uT,uZoom,uMean,uExp,uOct,uWall,uSide,uBt,uPd;uniform samplerCube uBurst;uniform int uNF;uniform vec3 uPl[128];uniform int uFluid;uniform sampler2D uLutS,uLutP;uniform samplerCube uThick;
 out vec4 o;
 const float DMAX=${DMAX}.,LW=${LW}.,LH=${LH}.;
 ${NOISE}
-float thick(vec3 p){return uMean*(uFluid==1?textureLod(uThick,p,0.).r:procTau(p,uT,uOct));}
+float thick(vec3 p){return uMean*(uFluid==1?textureLod(uThick,p,0.).r:procTau(p,p.y,uT,uOct));}
 vec2 lutUV(float d,float c){return vec2((clamp(d/DMAX,0.,1.)*(LW-1.)+.5)/LW,(clamp(c,0.,1.)*(LH-1.)+.5)/LH);}
 // a room seen from a bubble sitting low in it: one ceiling fixture, matte walls and basin lit by it plus a bounce term
 // what the film reflects. The fixture and walls are never drawn directly.
@@ -308,24 +313,41 @@ float backdrop(vec3 d){return .018+.03*smoothstep(-.7,1.,d.y);}
 vec2 hole(vec3 p){if(uBt<0.)return vec2(1.,0.);float T=textureLod(uBurst,p,0.).r,w=.004+.012*uBt,t=(T-uBt-2.*w)/(2.5*w);
   return vec2(smoothstep(uBt-w,uBt+w,T),exp(-t*t));}
 vec3 filmAt(sampler2D L,vec2 uv,vec2 h){return textureLod(L,uv,0.).rgb*h.x+vec3(h.y*.35);}
+// a bubble with flat sides: the convex solid bounded by uNF planes at distance uPd. Returns where the ray enters and leaves.
+bool polyHit(vec3 ro,vec3 rd,out float tN,out float tF,out vec3 nN,out vec3 nF){tN=-1e9;tF=1e9;nN=vec3(0.,1.,0.);nF=nN;
+  for(int i=0;i<128;i++){if(i>=uNF)break;vec3 n=uPl[i];float dn=dot(n,rd),dist=uPd-dot(n,ro);
+    if(abs(dn)<1e-7){if(dist<0.)return false;continue;}
+    float t=dist/dn;if(dn<0.){if(t>tN){tN=t;nN=n;}}else if(t<tF){tF=t;nF=n;}}
+  return tN<tF;}
 vec3 chain(vec3 Rf,vec3 Rb,vec3 R3,float e1,float e2,float e0){return Rf*e1+(1.-Rf)*(Rb*(1.-R3)*e2+(1.-Rb)*e0);}
 void main(){
   vec2 s=(gl_FragCoord.xy-.5*uRes)/min(uRes.x,uRes.y)*2.;
   vec2 uv=uPan+s/uZoom;
   vec3 rd=normalize(uF*3.1+uR*uv.x+uU*uv.y);
-  float b=dot(uRo,rd),c2=dot(uRo,uRo)-b*b,dm=sqrt(max(c2,0.));
+  float b=dot(uRo,rd),cc=dot(uRo,uRo)-b*b,dm=sqrt(max(cc,0.));
   float e0=backdrop(rd);
   vec3 col=vec3(e0);
-  float a=clamp((1.-dm)/(fwidth(dm)*1.5+1e-6),0.,1.);
-  float hh=sqrt(max(1.-c2,0.));                  // cos of the incidence angle, same at all three film crossings
-  vec3 P1=uRo+rd*(-b-hh),P2=uRo+rd*(-b+hh);
-  vec3 r1=rd+2.*hh*P1;                            // mirror direction off the front
-  vec3 r2=rd-2.*hh*P2;                            // off the inside of the back
-  vec3 P3=P2+r2*2.*hh;
+  float aS=clamp((1.-dm)/(fwidth(dm)*1.5+1e-6),0.,1.),a,c1,c2,c3;   // c1..c3: cos of the incidence angle at the three film crossings
+  vec3 P1,P2,P3,r1,r2;
+  if(uNF==0){
+    float hh=sqrt(max(1.-cc,0.));a=aS;c1=hh;c2=hh;c3=hh;   // on a sphere the angle is the same at all three
+    P1=uRo+rd*(-b-hh);P2=uRo+rd*(-b+hh);
+    r1=rd+2.*hh*P1;                               // mirror direction off the front
+    r2=rd-2.*hh*P2;                               // off the inside of the back
+    P3=P2+r2*2.*hh;
+  }else{
+    float tN,tF;vec3 n1,n2,n3;a=polyHit(uRo,rd,tN,tF,n1,n2)?1.:0.;
+    P1=uRo+rd*tN;P2=uRo+rd*tF;c1=-dot(rd,n1);c2=dot(rd,n2);
+    r1=rd+2.*c1*n1;r2=rd-2.*c2*n2;
+    float best=1e9;n3=n2;
+    for(int i=0;i<128;i++){if(i>=uNF)break;vec3 n=uPl[i];float dn=dot(n,r2);if(dn>1e-5){float t=(uPd-dot(n,P2))/dn;if(t>1e-4&&t<best){best=t;n3=n;}}}
+    P3=P2+r2*best;c3=dot(r2,n3);
+  }
   float e1=env(r1),e2=env(r2);
   if(a>0.){
-    vec2 u1=lutUV(thick(P1),hh),u2=lutUV(thick(P2),hh),u3=lutUV(thick(P3),hh);
-    vec2 h1=hole(P1),h2=hole(P2),h3=hole(P3);
+    vec3 d1=normalize(P1),d2=normalize(P2),d3=normalize(P3);   // the film is computed on the sphere and projected onto the faces
+    vec2 u1=lutUV(thick(d1),c1),u2=lutUV(thick(d2),c2),u3=lutUV(thick(d3),c3);
+    vec2 h1=hole(d1),h2=hole(d2),h3=hole(d3);
     vec3 bub=uPolW.x*chain(filmAt(uLutS,u1,h1),filmAt(uLutS,u2,h2),filmAt(uLutS,u3,h3),e1,e2,e0)
             +uPolW.y*chain(filmAt(uLutP,u1,h1),filmAt(uLutP,u2,h2),filmAt(uLutP,u3,h3),e1,e2,e0);
     col=mix(col,bub,a);
@@ -339,63 +361,87 @@ void main(){
 /* fluid solver passes: each renders the six faces of a cube map; neighbours are sampled by direction, so there are no seams or poles */
 const SIMH=`#version 300 es
 precision highp float;precision highp samplerCube;
-uniform int uFace;uniform float uN;out vec4 o;
+uniform int uFace,uNF;uniform float uN,uPd;uniform samplerCube uFN;out vec4 o;
 vec3 faceDir(){vec2 st=gl_FragCoord.xy/uN*2.-1.;float s=st.x,t=st.y;vec3 d;
   if(uFace==0)d=vec3(1.,-t,-s);else if(uFace==1)d=vec3(-1.,-t,s);else if(uFace==2)d=vec3(s,1.,t);
   else if(uFace==3)d=vec3(s,-1.,-t);else if(uFace==4)d=vec3(s,-t,1.);else d=vec3(-s,-t,-1.);return normalize(d);}
-void basis(vec3 p,out vec3 e1,out vec3 e2){vec3 a=abs(p.y)<.8?vec3(0.,1.,0.):vec3(1.,0.,0.);e1=normalize(cross(a,p));e2=cross(p,e1);}
+// Every field is stored by direction from the centre. The physics is done on the real surface:
+// nrm = surface normal in direction p, surf = the surface point (the sphere, or a flat face at distance uPd).
+vec3 nrm(vec3 p){return uNF==0?p:normalize(textureLod(uFN,p,0.).xyz);}
+vec3 surf(vec3 p,vec3 n){return uNF==0?p:p*(uPd/max(dot(n,p),1e-3));}
+void basis(vec3 n,out vec3 e1,out vec3 e2){vec3 a=abs(n.y)<.8?vec3(0.,1.,0.):vec3(1.,0.,0.);e1=normalize(cross(a,n));e2=cross(n,e1);}
+// carry a surface vector from where the normal is a to where it is b: parallel transport on the sphere, unfolding across an edge
+vec3 unfold(vec3 v,vec3 a,vec3 b){vec3 k=cross(a,b);float c=dot(a,b);return v*c+cross(k,v)+k*(dot(k,v)/(1.+max(c,-.99)));}
 `;
-const FS_INIT=SIMH+NOISE+`uniform float uSeed;void main(){vec3 p=faceDir();o=vec4(max(procTau(p,uSeed,6.),.005));}`;
-// advect velocity along itself, then add buoyancy (thick film sinks, thin rises), air drafts and air drag
-const FS_VEL=SIMH+NOISE+`precision highp sampler2D;uniform samplerCube uV,uH;uniform sampler2D uZ;uniform float uDt,uG,uStir,uT,uDrag;
+const FS_FACE=SIMH+`uniform vec3 uPl[128];
+void main(){vec3 p=faceDir(),n=p;float m=-1.;for(int i=0;i<128;i++){if(i>=uNF)break;float q=dot(uPl[i],p);if(q>m){m=q;n=uPl[i];}}o=vec4(n,1.);}`;
+const FS_INIT=SIMH+NOISE+`uniform float uSeed;void main(){vec3 p=faceDir();o=vec4(max(procTau(p,surf(p,nrm(p)).y,uSeed,6.),.005));}`;
+// advect velocity along itself, then add buoyancy (film heavier than the average at its height slides downhill, lighter rises), air drafts and air drag
+const FS_VEL=SIMH+NOISE+`precision highp sampler2D;uniform samplerCube uV,uH;uniform sampler2D uZ;uniform float uDt,uG,uStir,uT,uDrag,uYb,uYt;
 float psi(vec3 x){return vn(x*uScale*.9+vec3(0.,uT*.25,0.))+.5*vn(x*uScale*2.1-vec3(uT*.2,0.,3.));}
-void main(){vec3 p=faceDir();vec3 v0=textureLod(uV,p,0.).xyz;
-  vec3 v=textureLod(uV,normalize(p-v0*uDt),0.).xyz;v-=p*dot(v,p);
+void main(){vec3 p=faceDir(),n=nrm(p),X=surf(p,n),e1,e2;basis(n,e1,e2);
+  vec3 v0=textureLod(uV,p,0.).xyz;vec3 q=normalize(X-v0*uDt);
+  vec3 v=unfold(textureLod(uV,q,0.).xyz,nrm(q),n);v-=n*dot(v,n);
   float tau=textureLod(uH,p,0.).r;
-  v+=uDt*uG*clamp(tau/max(textureLod(uZ,vec2(.5,p.y*.5+.5),0.).r,1e-3)-1.,-2.,2.)*(p*p.y-vec3(0.,1.,0.));   // heavier than the average at this height sinks
-  vec3 e1,e2;basis(p,e1,e2);const float e=.02;
-  vec3 g=(e1*(psi(p+e*e1)-psi(p-e*e1))+e2*(psi(p+e*e2)-psi(p-e*e2)))/(2.*e);
-  v+=uDt*uStir*cross(p,g);
+  vec3 g=n*n.y-vec3(0.,1.,0.);            // downhill along the surface; its length is the slope, zero on a level face
+  v+=uDt*uG*clamp(tau/max(textureLod(uZ,vec2(.5,(X.y-uYb)/(uYt-uYb)),0.).r,1e-3)-1.,-2.,2.)*g;
+  const float e=.02;
+  vec3 gr=(e1*(psi(X+e*e1)-psi(X-e*e1))+e2*(psi(X+e*e2)-psi(X-e*e2)))/(2.*e);
+  v+=uDt*uStir*cross(n,gr);
   v*=exp(-uDrag*uDt);
   float sp=length(v);if(sp>3.)v*=3./sp;
   o=vec4(v,1.);}`;
+const NB=`vec3 p=faceDir(),n=nrm(p),X=surf(p,n),e1,e2;basis(n,e1,e2);float h=2./uN;
+  vec3 qE=normalize(X+h*e1),qW=normalize(X-h*e1),qN=normalize(X+h*e2),qS=normalize(X-h*e2);`;   // the four neighbours, one step along the surface
 const FS_DIV=SIMH+`uniform samplerCube uV;
-void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
-  vec3 vE=textureLod(uV,normalize(p+h*e1),0.).xyz,vW=textureLod(uV,normalize(p-h*e1),0.).xyz,vN=textureLod(uV,normalize(p+h*e2),0.).xyz,vS=textureLod(uV,normalize(p-h*e2),0.).xyz;
+void main(){${NB}
+  vec3 vE=unfold(textureLod(uV,qE,0.).xyz,nrm(qE),n),vW=unfold(textureLod(uV,qW,0.).xyz,nrm(qW),n),vN=unfold(textureLod(uV,qN,0.).xyz,nrm(qN),n),vS=unfold(textureLod(uV,qS,0.).xyz,nrm(qS),n);
   o=vec4((dot(vE-vW,e1)+dot(vN-vS,e2))/(2.*h));}`;
 const FS_JAC=SIMH+`uniform samplerCube uP,uD;
-void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
-  float s=textureLod(uP,normalize(p+h*e1),0.).r+textureLod(uP,normalize(p-h*e1),0.).r+textureLod(uP,normalize(p+h*e2),0.).r+textureLod(uP,normalize(p-h*e2),0.).r;
+void main(){${NB}
+  float s=textureLod(uP,qE,0.).r+textureLod(uP,qW,0.).r+textureLod(uP,qN,0.).r+textureLod(uP,qS,0.).r;
   o=vec4((s-h*h*textureLod(uD,p,0.).r)*.25);}`;
 const FS_GRAD=SIMH+`uniform samplerCube uV,uP;
-void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
-  float pE=textureLod(uP,normalize(p+h*e1),0.).r,pW=textureLod(uP,normalize(p-h*e1),0.).r,pN=textureLod(uP,normalize(p+h*e2),0.).r,pS=textureLod(uP,normalize(p-h*e2),0.).r;
-  vec3 v=textureLod(uV,p,0.).xyz-(e1*(pE-pW)+e2*(pN-pS))/(2.*h);v-=p*dot(v,p);o=vec4(v,1.);}`;
-// carry thickness with the flow. Outside bubble mode: relax slowly toward the slider profile.
-// In bubble mode: lubrication drainage, dh/dt + div(c h^3 g) = 0 with g the downhill direction (div g = 2y on the unit sphere),
-// solved along its characteristics (speed 3 c h^2 g) with the exact source term, plus uniform evaporation and a black-film floor.
+void main(){${NB}
+  vec3 v=textureLod(uV,p,0.).xyz-(e1*(textureLod(uP,qE,0.).r-textureLod(uP,qW,0.).r)+e2*(textureLod(uP,qN,0.).r-textureLod(uP,qS,0.).r))/(2.*h);v-=n*dot(v,n);o=vec4(v,1.);}`;
+// Carry thickness with the flow. Outside bubble mode: relax slowly toward the slider profile.
+// In bubble mode: lubrication drainage, dh/dt + div(c h^3 g) = 0 with g the downhill vector, solved along its characteristics (speed 3 c h^2 g).
+// On the sphere g converges (div g = 2y), which gives an exact source term. On a flat face g is uniform, so thickness is simply carried
+// downhill; where a characteristic comes over an edge from a face of different slope, flux continuity across the edge sets the thickness.
 const FS_ADV=SIMH+`uniform samplerCube uV,uH;uniform float uDt,uDg,uRelax,uGrav,uC,uEvap,uFloor,uCap;
-void main(){vec3 p=faceDir();vec3 v=textureLod(uV,p,0.).xyz;float t0=textureLod(uH,p,0.).r;
-  vec3 g=p*p.y-vec3(0.,1.,0.);
-  float tau=textureLod(uH,normalize(p-(v+3.*uC*t0*t0*g)*uDt),0.).r*exp(-uDg*p.y);
-  tau/=sqrt(max(1.+4.*uC*p.y*tau*tau*uDt,.25));
+void main(){vec3 p=faceDir(),n=nrm(p),X=surf(p,n);float t0=textureLod(uH,p,0.).r,tau;
+  vec3 g=n*n.y-vec3(0.,1.,0.);
+  if(uNF==0){
+    tau=textureLod(uH,normalize(p-(textureLod(uV,p,0.).xyz+3.*uC*t0*t0*g)*uDt),0.).r;
+    tau/=sqrt(max(1.+4.*uC*p.y*tau*tau*uDt,.25));
+  }else{
+    vec3 qd=normalize(X-3.*uC*t0*t0*g*uDt),nd=nrm(qd);float f=1.,gl=length(g);
+    if(uC>0.&&dot(nd,n)<.9995){vec3 gu=unfold(nd*nd.y-vec3(0.,1.,0.),nd,n);f=gl>1e-4?pow(clamp(dot(gu,g)/(gl*gl),0.,8.),1./3.):1.;}
+    tau=f*textureLod(uH,normalize(surf(qd,nd)-textureLod(uV,qd,0.).xyz*uDt),0.).r;
+  }
+  tau*=exp(-uDg*X.y);
   tau-=uEvap*uDt;
-  tau+=uDt*uRelax*(exp(-uGrav*p.y)-tau);o=vec4(clamp(tau,uFloor,uCap));}`;
-// average thickness around each circle of latitude, the reference for buoyancy
+  tau+=uDt*uRelax*(exp(-uGrav*X.y)-tau);o=vec4(clamp(tau,uFloor,uCap));}`;
+// average thickness around each contour of equal height on the surface, the reference for buoyancy
 const FS_ZON=`#version 300 es
-precision highp float;precision highp samplerCube;uniform samplerCube uH;out vec4 o;
-void main(){float y=gl_FragCoord.y/128.*2.-1.,r=sqrt(max(1.-y*y,0.)),s=0.;
-  for(int i=0;i<48;i++){float a=6.2831853*(float(i)+.5)/48.;s+=textureLod(uH,vec3(r*cos(a),y,r*sin(a)),0.).r;}o=vec4(s/48.);}`;
+precision highp float;precision highp samplerCube;uniform samplerCube uH,uFN;uniform int uNF;uniform float uPd,uYb,uYt;out vec4 o;
+float hgt(vec3 p){return uNF==0?p.y:p.y*uPd/max(dot(normalize(textureLod(uFN,p,0.).xyz),p),1e-3);}
+void main(){float Y=mix(uYb,uYt,gl_FragCoord.y/128.),s=0.;
+  for(int i=0;i<48;i++){float a=6.2831853*(float(i)+.5)/48.,lo=-1.,hi=1.;vec2 cs=vec2(cos(a),sin(a));
+    for(int k=0;k<14;k++){float m=.5*(lo+hi),r=sqrt(max(1.-m*m,0.));if(hgt(vec3(r*cs.x,m,r*cs.y))<Y)lo=m;else hi=m;}
+    float m=.5*(lo+hi),r=sqrt(max(1.-m*m,0.));s+=textureLod(uH,vec3(r*cs.x,m,r*cs.y),0.).r;}
+  o=vec4(s/48.);}`;
 // thinnest and thickest film in each coarse cell, in nm, read back to find the rupture point
 const FS_STAT=SIMH+`uniform samplerCube uH;uniform float uMean;
 void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float mn=1e9,mx=0.;
   for(int i=0;i<4;i++)for(int k=0;k<4;k++){vec2 d=(vec2(float(i),float(k))-1.5)/(2.*uN);float t=textureLod(uH,normalize(p+d.x*e1+d.y*e2),0.).r;mn=min(mn,t);mx=max(mx,t);}
   o=vec4(mn*uMean,mx*uMean,0.,1.);}`;
-// what the droplet model needs at each point: the direction the edge travels, when it arrives, and the film thickness there
-const FS_BOUT=SIMH+`uniform samplerCube uB,uH;uniform float uMean;
-void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
-  o=vec4(textureLod(uB,normalize(p+h*e1),0.).r-textureLod(uB,normalize(p-h*e1),0.).r,textureLod(uB,normalize(p+h*e2),0.).r-textureLod(uB,normalize(p-h*e2),0.).r,
-         textureLod(uB,p,0.).r,uMean*textureLod(uH,p,0.).r);}`;
+// what the droplet model needs at each point: the direction the edge travels along the surface and when it arrives; then the film thickness
+const FS_BOUT=SIMH+`uniform samplerCube uB;
+void main(){${NB}
+  vec3 g=e1*(textureLod(uB,qE,0.).r-textureLod(uB,qW,0.).r)+e2*(textureLod(uB,qN,0.).r-textureLod(uB,qS,0.).r);float l=length(g);
+  o=vec4(l>0.?g/l:vec3(0.),textureLod(uB,p,0.).r);}`;
+const FS_HOUT=SIMH+`uniform samplerCube uH;uniform float uMean;void main(){o=vec4(uMean*textureLod(uH,faceDir(),0.).r);}`;
 const VS_PTS=`#version 300 es
 in vec4 a;uniform vec3 uRo,uR,uU,uF;uniform vec2 uPan,uRes;uniform float uZoom,uSize;
 void main(){vec3 q=a.xyz-uRo;float z=dot(q,uF);
@@ -407,11 +453,11 @@ precision highp float;uniform float uAlpha;out vec4 o;
 void main(){float r=length(gl_PointCoord-.5);o=vec4(vec3(uAlpha*(1.-smoothstep(.15,.5,r))),1.);}`;
 // burst: arrival time of the hole's edge, |grad T| = 1/v with Taylor-Culick speed v = sqrt(2 sigma / (rho h)); uK*sqrt(h in nm) is ms per radian
 const FS_BINIT=SIMH+`uniform samplerCube uH;uniform float uMean,uK;uniform vec3 uDir;
-void main(){vec3 p=faceDir();float ang=acos(clamp(dot(p,uDir),-1.,1.));
-  o=vec4(ang<6./uN?ang*uK*sqrt(uMean*textureLod(uH,p,0.).r):1e4);}`;
+void main(){vec3 p=faceDir(),X=surf(p,nrm(p)),X0=surf(uDir,nrm(uDir));float dist=distance(X,X0);
+  o=vec4(dist<6./uN?dist*uK*sqrt(uMean*textureLod(uH,p,0.).r):1e4);}`;
 const FS_BURST=SIMH+`uniform samplerCube uB,uH;uniform float uMean,uK;
-void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
-  float a=min(textureLod(uB,normalize(p+h*e1),0.).r,textureLod(uB,normalize(p-h*e1),0.).r),b=min(textureLod(uB,normalize(p+h*e2),0.).r,textureLod(uB,normalize(p-h*e2),0.).r);
+void main(){${NB}
+  float a=min(textureLod(uB,qE,0.).r,textureLod(uB,qW,0.).r),b=min(textureLod(uB,qN,0.).r,textureLod(uB,qS,0.).r);
   float sh=h*uK*sqrt(uMean*textureLod(uH,p,0.).r),d=abs(a-b);
   float T=d>=sh?min(a,b)+sh:.5*(a+b+sqrt(max(2.*sh*sh-d*d,0.)));
   o=vec4(min(textureLod(uB,p,0.).r,T));}`;
@@ -458,14 +504,19 @@ function initSim(){
   if(!one&&!can(gl.RGBA16F,gl.RGBA)){gl.bindFramebuffer(gl.FRAMEBUFFER,null);return;}
   const coarse=matchMedia("(pointer:coarse)").matches,NV=coarse?128:256,NH=coarse||!one?512:1024;
   const sc=N=>one?cube(N,gl.R16F,gl.RED,gl.HALF_FLOAT):cube(N,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),vc=()=>cube(NV,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT);
-  sim={fbo,V:[vc(),vc()],P:[sc(NV),sc(NV)],D:sc(NV),H:[sc(NH),sc(NH)],B:[sc(128),sc(128)],G:cube(128,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),M:cube(64,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),Z:zonal(one),pZon:program(FS_ZON),pStat:program(FS_STAT),pBOut:program(FS_BOUT),g:state.grav,kick:0,pBInit:program(FS_BINIT),pBurst:program(FS_BURST),
+  sim={fbo,V:[vc(),vc()],P:[sc(NV),sc(NV)],D:sc(NV),H:[sc(NH),sc(NH)],B:[sc(128),sc(128)],G:cube(128,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),G2:sc(128),F:cube(256,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),pFace:program(FS_FACE),pHOut:program(FS_HOUT),M:cube(64,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),Z:zonal(one),pZon:program(FS_ZON),pStat:program(FS_STAT),pBOut:program(FS_BOUT),g:state.grav,kick:0,pBInit:program(FS_BINIT),pBurst:program(FS_BURST),
     pInit:program(FS_INIT),pVel:program(FS_VEL),pDiv:program(FS_DIV),pJac:program(FS_JAC),pGrad:program(FS_GRAD),pAdv:program(FS_ADV)};
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP,sim.F.t);gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-  seedFilm();
+  faceMap();seedFilm();
 }
+// which face lies in each direction, for the solver
+function faceMap(){if(!sim||!poly.n)return;gl.bindFramebuffer(gl.FRAMEBUFFER,sim.fbo);
+  pass(sim.pFace,sim.F,u=>{gl.uniform3fv(u["uPl[0]"],poly.buf);});gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
 const bindCube=(unit,c)=>{gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_CUBE_MAP,c.t);};
 function pass(P,target,set){
   gl.useProgram(P.p);set(P.u);gl.uniform1f(P.u.uN,target.N);gl.viewport(0,0,target.N,target.N);
+  if(target!==sim.F){bindCube(7,sim.F);gl.uniform1i(P.u.uFN,7);}gl.uniform1i(P.u.uNF,poly.n);gl.uniform1f(P.u.uPd,poly.d);
   for(let f=0;f<6;f++){gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+f,target.t,0);gl.uniform1i(P.u.uFace,f);gl.drawArrays(gl.TRIANGLES,0,3);}
 }
 function seedFilm(g=state.grav,tb=state.turb){
@@ -492,25 +543,29 @@ function readStats(){
   let faces=null;try{faces=readCube(S.M);}catch(e){}
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);if(!faces)return null;
   let mn=1e9,mx=0,bf=2,bi=0;const N=S.M.N;
-  for(let f=0;f<6;f++){const px=faces[f];for(let i=0;i<px.length;i+=4){if(px[i]<mn){mn=px[i];bf=f;bi=i>>2;}if(px[i+1]>mx)mx=px[i+1];}}
-  return{min:mn,max:mx,dir:faceDirJS(bf,((bi%N)+.5)/N*2-1,(Math.floor(bi/N)+.5)/N*2-1)};
+  for(let f=0;f<6;f++){const px=faces[f];for(let i=0;i<px.length;i+=4){if(px[i]<mn)mn=px[i];if(px[i+1]>mx)mx=px[i+1];}}
+  // where it is thinnest; if a patch has all reached the black-film floor, take the highest point of it, which got there first
+  let dir=[0,1,0],top=-1e9;
+  for(let f=0;f<6;f++){const px=faces[f];for(let i=0;i<px.length;i+=4)if(px[i]<=mn+0.05){const k=i>>2,d=faceDirJS(f,((k%N)+.5)/N*2-1,(Math.floor(k/N)+.5)/N*2-1),y=d[1]*surfR(d);if(y>top){top=y;dir=d;}}}
+  return{min:mn,max:mx,dir};
 }
 function solveBurst(dir){
   const S=sim;gl.bindFramebuffer(gl.FRAMEBUFFER,S.fbo);bindCube(4,S.H[0]);
   pass(S.pBInit,S.B[0],u=>{gl.uniform1i(u.uH,4);gl.uniform1f(u.uMean,state.mean);gl.uniform1f(u.uK,BK);gl.uniform3f(u.uDir,dir[0],dir[1],dir[2]);});
   for(let i=0;i<340;i++){bindCube(3,S.B[0]);pass(S.pBurst,S.B[1],u=>{gl.uniform1i(u.uB,3);gl.uniform1i(u.uH,4);gl.uniform1f(u.uMean,state.mean);gl.uniform1f(u.uK,BK);});S.B.reverse();}
-  bindCube(3,S.B[0]);pass(S.pBOut,S.G,u=>{gl.uniform1i(u.uB,3);gl.uniform1i(u.uH,4);gl.uniform1f(u.uMean,state.mean);});
-  let faces=null;try{faces=readCube(S.G);}catch(e){}
+  bindCube(3,S.B[0]);pass(S.pBOut,S.G,u=>{gl.uniform1i(u.uB,3);});
+  pass(S.pHOut,S.G2,u=>{gl.uniform1i(u.uH,4);gl.uniform1f(u.uMean,state.mean);});
+  let faces=null;try{const g=readCube(S.G),t=readCube(S.G2);if(g&&t)faces={g,t};}catch(e){}
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);return faces;
 }
 function stepSim(dt,t){
   const S=sim;gl.bindFramebuffer(gl.FRAMEBUFFER,S.fbo);
   if(dt>0){
-    bindCube(4,S.H[0]);gl.useProgram(S.pZon.p);gl.uniform1i(S.pZon.u.uH,4);
+    bindCube(4,S.H[0]);bindCube(7,S.F);gl.useProgram(S.pZon.p);{const z=S.pZon.u;gl.uniform1i(z.uH,4);gl.uniform1i(z.uFN,7);gl.uniform1i(z.uNF,poly.n);gl.uniform1f(z.uPd,poly.d);gl.uniform1f(z.uYb,poly.yb);gl.uniform1f(z.uYt,poly.yt);}
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,S.Z,0);gl.viewport(0,0,1,128);gl.drawArrays(gl.TRIANGLES,0,3);
     gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,S.Z);
     bindCube(3,S.V[0]);
-    pass(S.pVel,S.V[1],u=>{gl.uniform1i(u.uV,3);gl.uniform1i(u.uH,4);gl.uniform1i(u.uZ,5);gl.uniform1f(u.uDt,dt);gl.uniform1f(u.uG,1.4);
+    pass(S.pVel,S.V[1],u=>{gl.uniform1i(u.uV,3);gl.uniform1i(u.uH,4);gl.uniform1i(u.uZ,5);gl.uniform1f(u.uYb,poly.yb);gl.uniform1f(u.uYt,poly.yt);gl.uniform1f(u.uDt,dt);gl.uniform1f(u.uG,1.4);
       gl.uniform1f(u.uStir,0.4*state.turb+4*S.kick);gl.uniform1f(u.uScale,state.scale);gl.uniform1f(u.uT,t);gl.uniform1f(u.uDrag,0.35);});
     S.V.reverse();
     bindCube(3,S.V[0]);pass(S.pDiv,S.D,u=>{gl.uniform1i(u.uV,3);});
@@ -533,12 +588,45 @@ let lutTimer=0;const lutSoon=()=>{clearTimeout(lutTimer);lutTimer=setTimeout(upl
 cv.addEventListener("webglcontextlost",e=>{e.preventDefault();cancelAnimationFrame(raf);raf=0;});
 cv.addEventListener("webglcontextrestored",()=>{try{initGL();pushLut();sync();dirty=true;raf=requestAnimationFrame(frame);}catch(e){}});
 
+/* ---------- flat-sided bubbles ---------- */
+const SIDES=[4,5,6,7,8,9,10,12,14,16,20,24,32,40,48,64,80,96,128,0];   // slider positions; 0 is the sphere
+let poly={n:0,d:1,yb:-1,yt:1,buf:new Float32Array(384)};
+function setSides(n){
+  if(!n){poly={n:0,d:1,yb:-1,yt:1,buf:poly.buf};return;}
+  // spread n face directions evenly: start on a spiral, then let them repel each other
+  const P=[];for(let i=0;i<n;i++){const z=1-2*(i+.5)/n,r=Math.sqrt(1-z*z),a=i*2.399963;P.push([r*Math.cos(a),z,r*Math.sin(a)]);}
+  for(let it=0;it<400;it++){const st=0.3/(1+it*0.05);
+    const F=P.map(()=>[0,0,0]);
+    for(let i=0;i<n;i++)for(let k=i+1;k<n;k++){const dx=P[i][0]-P[k][0],dy=P[i][1]-P[k][1],dz=P[i][2]-P[k][2],q=Math.pow(dx*dx+dy*dy+dz*dz+1e-9,-1.5)/n;
+      F[i][0]+=dx*q;F[i][1]+=dy*q;F[i][2]+=dz*q;F[k][0]-=dx*q;F[k][1]-=dy*q;F[k][2]-=dz*q;}
+    for(let i=0;i<n;i++){const p=P[i],f=F[i],fl=Math.hypot(f[0],f[1],f[2])||1,s=Math.min(st,st*fl)/fl;
+      p[0]+=f[0]*s;p[1]+=f[1]*s;p[2]+=f[2]*s;const l=Math.hypot(p[0],p[1],p[2]);p[0]/=l;p[1]/=l;p[2]/=l;}}
+  const buf=poly.buf;buf.fill(0);P.forEach((p,i)=>buf.set(p,i*3));
+  // size: the volume of the unit sphere, unless the corners would then leave the view
+  let V=0,maxR=0,yb=0,yt=0;const M=6000;
+  for(let i=0;i<M;i++){const z=1-2*(i+.5)/M,r=Math.sqrt(1-z*z),a=i*2.399963,x=r*Math.cos(a),y=z,w=r*Math.sin(a);
+    let m=0;for(let k=0;k<n;k++){const q=P[k][0]*x+P[k][1]*y+P[k][2]*w;if(q>m)m=q;}
+    const R=1/m;V+=R*R*R/3*(4*Math.PI/M);if(R>maxR)maxR=R;if(R*y>yt)yt=R*y;if(R*y<yb)yb=R*y;}
+  const d=Math.min(Math.cbrt(4*Math.PI/3/V),1.12/maxR);poly={n,d,yb:yb*d,yt:yt*d,buf};
+}
+// distance from the centre to the bubble's surface along direction p (1 for the sphere)
+function surfR(p){if(!poly.n)return 1;let m=0;const B=poly.buf;for(let k=0;k<poly.n;k++){const q=B[k*3]*p[0]+B[k*3+1]*p[1]+B[k*3+2]*p[2];if(q>m)m=q;}return poly.d/m;}
+// where a ray from the camera first meets the bubble, as a direction from the centre
+function surfHit(ro,rd){
+  if(!poly.n){const b=ro[0]*rd[0]+ro[1]*rd[1]+ro[2]*rd[2],c2=ro[0]*ro[0]+ro[1]*ro[1]+ro[2]*ro[2]-b*b;if(c2>=1)return null;const t=-b-Math.sqrt(1-c2);return[ro[0]+rd[0]*t,ro[1]+rd[1]*t,ro[2]+rd[2]*t];}
+  let tN=-1e9,tF=1e9;const B=poly.buf;
+  for(let k=0;k<poly.n;k++){const dn=B[k*3]*rd[0]+B[k*3+1]*rd[1]+B[k*3+2]*rd[2],dist=poly.d-(B[k*3]*ro[0]+B[k*3+1]*ro[1]+B[k*3+2]*ro[2]);
+    if(Math.abs(dn)<1e-7){if(dist<0)return null;continue;}const t=dist/dn;if(dn<0){if(t>tN)tN=t;}else if(t<tF)tF=t;}
+  if(tN>=tF)return null;const x=[ro[0]+rd[0]*tN,ro[1]+rd[1]*tN,ro[2]+rd[2]*tN],l=Math.hypot(x[0],x[1],x[2]);return[x[0]/l,x[1]/l,x[2]/l];
+}
+
 /* ---------- controls ---------- */
 const FMT={mean:v=>Math.round(v)+" nm",grav:v=>(+v).toFixed(2),turb:v=>Math.round(v*100)+"%",scale:v=>(+v).toFixed(2)+"×",
   speed:v=>(+v).toFixed(2)+"×",n:v=>(+v).toFixed(3),ev:v=>(v>0?"+":"")+(+v).toFixed(2)+" EV",wall:v=>(+v).toFixed(2)+"×",drainK:v=>(+v).toFixed(2)+"×",evap:v=>(+v).toFixed(1)+" nm/s",side:v=>Math.round(v*100)+"%",zoom:()=>state.zoom.toFixed(state.zoom<10?1:0)+"×"};
 const SPECTRAL=new Set(["n"]),STRIP=new Set(["mean","grav"]);
 function sync(){
   for(const id of["mean","grav","turb","scale","speed","n","ev","wall","side","drainK","evap"]){$(id).value=state[id];$("o-"+id).textContent=FMT[id](state[id]);}
+  {const i=Math.max(0,SIDES.indexOf(state.sides));$("sides").value=i;$("o-sides").textContent=state.sides?state.sides+" flat sides":"∞ (sphere)";}
   $("slow").value=Math.log10(state.slow);$("o-slow").textContent=state.slow<1.5?"real time":Math.round(state.slow)+"× slower";$("zoom").value=Math.log2(state.zoom);$("o-zoom").textContent=FMT.zoom();
   $("life").setAttribute("aria-pressed",state.life);$("life").textContent=state.life?"Stop bubble mode":"Play a bubble's life, fresh to pop";$("wb").checked=state.wb;
   $("kick").disabled=!state.flow;
@@ -552,6 +640,7 @@ for(const id of["mean","grav","turb","scale","speed","n","ev","wall","side","dra
 $("zoom").addEventListener("input",e=>{setZoom(Math.pow(2,+e.target.value),0,0);});
 $("life").addEventListener("click",()=>{if(state.life)stopLife();else{state.paused=false;startLife();}});
 $("popbtn").addEventListener("click",()=>pop());
+$("sides").addEventListener("input",e=>{state.sides=SIDES[+e.target.value];setSides(state.sides);faceMap();sync();});
 $("slow").addEventListener("input",e=>{state.slow=Math.pow(10,+e.target.value);sync();});
 $("wb").addEventListener("change",e=>{state.wb=e.target.checked;lutSoon();});
 $("kick").addEventListener("click",()=>{if(sim){sim.kick=1;if(state.paused){state.paused=false;sync();}}});
@@ -589,18 +678,19 @@ function pop(st){
 // droplets: sample points spread evenly over the film; each is released when the edge reaches it
 function makeDrops(faces){
   const n=NDROP,N=sim.G.N,D={n,t:0,open:0,ax:[0,0,0],V:4/3*Math.PI*BUBBLE_R**3,Rb:BUBBLE_R,
-    x:new Float32Array(n*3),v:new Float32Array(n*3),p:new Float32Array(n*3),t0:new Float32Array(n),d:new Float32Array(n),tau:new Float32Array(n),on:new Uint8Array(n),buf:new Float32Array(n*4)};
+    x:new Float32Array(n*3),v:new Float32Array(n*3),p:new Float32Array(n*3),t0:new Float32Array(n),d:new Float32Array(n),tau:new Float32Array(n),rs:new Float32Array(n),on:new Uint8Array(n),buf:new Float32Array(n*4)};
   let end=0,dsum=0,cnt=0;
   for(let i=0;i<n;i++){
     const z=Math.random()*2-1,a=Math.random()*6.2831853,r=Math.sqrt(1-z*z),p=[r*Math.cos(a),z,r*Math.sin(a)];
-    const[f,s,t]=faceOf(p),ix=Math.min(N-1,Math.floor((s+1)/2*N)),iy=Math.min(N-1,Math.floor((t+1)/2*N)),o=(iy*N+ix)*4,px=faces[f];
-    const T=px[o+2],h=Math.max(NBF,px[o+3]),[e1,e2]=basisJS(p);
-    let g=[px[o]*e1[0]+px[o+1]*e2[0],px[o]*e1[1]+px[o+1]*e2[1],px[o]*e1[2]+px[o+1]*e2[2]];const gl_=Math.hypot(g[0],g[1],g[2]);
-    if(!(T<5e3)||!(gl_>0)||!(gl_<1e3)){D.t0[i]=1e9;continue;}
+    const[f,s,t]=faceOf(p),ix=Math.min(N-1,Math.floor((s+1)/2*N)),iy=Math.min(N-1,Math.floor((t+1)/2*N)),o=(iy*N+ix)*4,px=faces.g[f];
+    const T=px[o+3],h=Math.max(NBF,faces.t[f][o]),g=[px[o],px[o+1],px[o+2]],gl_=Math.hypot(g[0],g[1],g[2]);
+    if(!(T<5e3)||!(gl_>0.5)){D.t0[i]=1e9;continue;}
     const sp=vTC(h);D.t0[i]=T;if(T>end)end=T;
-    for(let k=0;k<3;k++){D.p[i*3+k]=p[k];D.x[i*3+k]=p[k]*BUBBLE_R;D.v[i*3+k]=g[k]/gl_*sp;}
+    D.rs[i]=surfR(p);for(let k=0;k<3;k++){D.p[i*3+k]=p[k];D.x[i*3+k]=p[k]*BUBBLE_R*D.rs[i];D.v[i*3+k]=g[k]/gl_*sp;}
     // Lhuissier-Villermaux scaling for the mean drop size, with a spread about it
-    const d=Math.pow(BUBBLE_R,0.375)*Math.pow(h*1e-9,0.625)*Math.exp(0.35*(Math.random()+Math.random()+Math.random()-1.5)*1.6);
+    // Mean drop size. Curved film: the Lhuissier-Villermaux scaling, where the rim is flung outward as it rounds the bubble.
+    // Flat film: no such fling, so the rim grows until the Rayleigh-Plateau instability has had about five growth times, which gives d = 165 h.
+    const d=(poly.n?165*h*1e-9:Math.pow(BUBBLE_R,0.375)*Math.pow(h*1e-9,0.625))*Math.exp(0.35*(Math.random()+Math.random()+Math.random()-1.5)*1.6);
     D.d[i]=d;D.tau[i]=RHO*d*d/(18*MU_AIR);dsum+=d;cnt++;
   }
   if(end>0)burstEnd=end*1.02;D.dMean=cnt?dsum/cnt:0;drops=D;
@@ -611,13 +701,13 @@ function stepDrops(dtms){
   for(let s=0;s<nsub;s++){
     const ta=D.t+dtms*s/nsub,tb=D.t+dtms*(s+1)/nsub,f=D.open/D.n,cth=1-2*f,Rb=D.Rb,ah=Rb*(f<0.5?Math.sqrt(Math.max(0,1-cth*cth)):1);
     // air: the film's tension holds the inside 4 sigma / R above the room and drives a jet out of the hole
-    const uj=f>0&&f<0.995?Math.sqrt(8*SIGMA/(Rb*RHO_AIR)):0;D.uj=uj;
+    const uj=!poly.n&&f>0&&f<0.995?Math.sqrt(8*SIGMA/(Rb*RHO_AIR)):0;D.uj=uj;   // flat faces have no curvature, so no excess pressure and no jet
     if(uj>0){D.V=Math.max(D.V-0.61*Math.PI*ah*ah*uj*(tb-ta)*1e-3,1e-9);D.Rb=Math.cbrt(3*D.V/(4*Math.PI));}
     const al=Math.hypot(D.ax[0],D.ax[1],D.ax[2])||1,ax=D.ax[0]/al,ay=D.ax[1]/al,az=D.ax[2]/al,zh=Rb*cth;
     for(let i=0;i<D.n;i++){
       if(D.t0[i]>tb)continue;
       const j=i*3;
-      if(!D.on[i]){D.on[i]=1;D.open++;D.ax[0]+=D.p[j];D.ax[1]+=D.p[j+1];D.ax[2]+=D.p[j+2];for(let k=0;k<3;k++)D.x[j+k]=D.p[j+k]*Rb;}
+      if(!D.on[i]){D.on[i]=1;D.open++;D.ax[0]+=D.p[j];D.ax[1]+=D.p[j+1];D.ax[2]+=D.p[j+2];for(let k=0;k<3;k++)D.x[j+k]=D.p[j+k]*Rb*D.rs[i];}
       const dt=(tb-Math.max(ta,D.t0[i]))*1e-3;
       let ux=0,uy=0,uz=0;
       if(uj>0){const along=D.x[j]*ax+D.x[j+1]*ay+D.x[j+2]*az;
@@ -634,7 +724,7 @@ function stepBurst(dt){
   const dtms=dt*1000/state.slow;
   if(burstMs<burstEnd){burstMs+=dtms;stepDrops(dtms);const st=pop.st,D=drops;
     $("lifecap").textContent=`Burst: ${Math.min(burstMs,burstEnd).toFixed(2)} of ${burstEnd.toFixed(1)} ms, slowed ${Math.round(state.slow)}×. Edge speed ${Math.round(vTC(st.min))} m/s in the thinnest film, ${Math.round(vTC(st.max))} m/s in the thickest.`+
-      (D?` Droplets about ${Math.round(D.dMean*1e6)} μm. Air leaves at ${(D.uj||0).toFixed(1)} m/s; the bubble has shrunk ${Math.round((1-D.Rb/BUBBLE_R)*100)}%.`:"");}
+      (D?` Droplets about ${(D.dMean*1e6).toFixed(D.dMean<1e-5?1:0)} μm.`+(poly.n?" No air jet: flat faces hold no excess pressure.":` Air leaves at ${(D.uj||0).toFixed(1)} m/s; the bubble has shrunk ${Math.round((1-D.Rb/BUBBLE_R)*100)}%.`):"");}
   else{goneT+=dt;stepDrops(dtms);if(goneT>2.6){burstMs=-1;drops=null;if(state.life)startLife();else{seedFilm();$("lifecap").textContent=LIFE_CAP;}}}
   dirty=true;
 }
@@ -686,9 +776,8 @@ const up=e=>{if(!pts.delete(e.pointerId))return;
       const cy=Math.cos(state.yaw),sy=Math.sin(state.yaw),cp=Math.cos(state.pitch),sp=Math.sin(state.pitch);
       const ro=[4*cp*sy,4*sp,4*cp*cy],rd=[-cp*sy*3.1+cy*ux-sy*sp*uy,-sp*3.1+cp*uy,-cp*cy*3.1-sy*ux-cy*sp*uy],l=Math.hypot(rd[0],rd[1],rd[2]);
       for(let k=0;k<3;k++)rd[k]/=l;
-      const b=ro[0]*rd[0]+ro[1]*rd[1]+ro[2]*rd[2],c2=16-b*b;
-      if(c2<1){const t=-b-Math.sqrt(1-c2),st=readStats()||{min:state.mean*Math.exp(-state.grav),max:state.mean*Math.exp(state.grav)};
-        st.dir=[ro[0]+rd[0]*t,ro[1]+rd[1]*t,ro[2]+rd[2]*t];pop(st);}
+      const hit=surfHit(ro,rd);
+      if(hit){const st=readStats()||{min:state.mean*Math.exp(-state.grav),max:state.mean*Math.exp(state.grav)};st.dir=hit;pop(st);}
       lastTap=null;
     }else if(tap&&e.type==="pointerup"&&now-tap.t<250){
       if(lastTap&&now-lastTap.t<350&&Math.hypot(tap.x-lastTap.x,tap.y-lastTap.y)<30){Object.assign(state,{zoom:1,panX:0,panY:0});sync();lastTap=null;}
@@ -738,7 +827,7 @@ function frame(now){
   gl.uniform3f(u.uRo,D*cp*sy,D*sp,D*cp*cy);gl.uniform3f(u.uF,-cp*sy,-sp,-cp*cy);gl.uniform3f(u.uR,cy,0,-sy);gl.uniform3f(u.uU,-sy*sp,cp,-cy*sp);
   const L=lightM;gl.uniformMatrix3fv(u.uLightM,false,[L[0][0],L[1][0],L[2][0],L[0][1],L[1][1],L[2][1],L[0][2],L[1][2],L[2][2]]);
   gl.uniform1f(u.uT,simT);gl.uniform1f(u.uZoom,state.zoom);gl.uniform1f(u.uMean,state.mean);gl.uniform1f(u.uGrav,state.grav);
-  gl.uniform1f(u.uTurb,state.turb);gl.uniform1f(u.uScale,state.scale);gl.uniform1f(u.uExp,Math.pow(2,state.ev));bindCube(6,sim?sim.B[0]:dummy);gl.uniform1i(u.uBurst,6);gl.uniform1f(u.uBt,burstMs<0?-1:burstMs>=burstEnd?1e5:burstMs);gl.uniform1f(u.uWall,state.wall);gl.uniform1f(u.uSide,state.side);
+  gl.uniform1f(u.uTurb,state.turb);gl.uniform1f(u.uScale,state.scale);gl.uniform1f(u.uExp,Math.pow(2,state.ev));bindCube(6,sim?sim.B[0]:dummy);gl.uniform1i(u.uBurst,6);gl.uniform1f(u.uBt,burstMs<0?-1:burstMs>=burstEnd?1e5:burstMs);gl.uniform1i(u.uNF,poly.n);gl.uniform1f(u.uPd,poly.d);if(poly.n)gl.uniform3fv(u["uPl[0]"],poly.buf);gl.uniform1f(u.uWall,state.wall);gl.uniform1f(u.uSide,state.side);
   gl.uniform1f(u.uOct,Math.min(10,5+Math.log2(state.zoom)*0.8));
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(burstMs>=0)drawDrops(w,h);
@@ -748,6 +837,7 @@ function start(saved){
   if(saved&&typeof saved==="object")for(const k in DEF)if(typeof saved[k]===typeof DEF[k]){
     const L=LIMIT[k];state[k]=L?Math.min(L[1],Math.max(L[0],Number.isFinite(saved[k])?saved[k]:DEF[k])):saved[k];}
   
+  if(!SIDES.includes(state.sides))state.sides=0;setSides(state.sides);
   clampPan();
   if(started){sync();uploadLut();return;}
   started=true;
