@@ -141,7 +141,7 @@ details b{color:var(--ink);font-weight:500}
     <p><b>View.</b> The bubble is ray-traced: you see the front surface, the inverted reflection off the inside of the back surface, and the backdrop behind. Later bounces between the walls are left out. The light and walls are reflected but never drawn directly. The room is a box with one ceiling fixture; walls and basin are matte surfaces lit by it plus a constant bounce term. The wall sliders scale the walls against the ceiling and shift their light toward one wall while keeping the four-wall total the same. Everything in the room is neutral grey, so the film supplies all the colour.</p>
     <p><b>Flow.</b> The film is a two-dimensional incompressible fluid on the sphere, solved every frame on a cube-mapped grid. Thickness is carried by the flow. Patches thicker than the average at their height are heavier and sink, thinner ones rise, air drafts stir the film, and air drag slows it. Outside bubble mode the film relaxes slowly toward the profile set by the thickness and drainage sliders. The grid limits how fine the swirls can be, so very high zoom looks soft.</p>
     <p><b>Bubble mode.</b> Thickness evolves by lubrication theory: liquid runs downhill inside the film with a flux proportional to the cube of the thickness, so thick film drains fast and thin film lingers, and the top thins roughly as one over the square root of time. Evaporation removes a fixed thickness per second everywhere. The film cannot get thinner than a 4.5 nm Newton black film, and the bubble bursts when its thinnest point falls below 6 nm. The drainage law is physical but its rate is not: real films drain thousands of times faster than the rigid-surface formula because their surfaces move, so the rate is set by the slider and tuned by eye. Surface-tension (Marangoni) stresses are not modelled.</p>
-    <p><b>Burst.</b> The hole opens at the thinnest point of the film as measured at that instant. Its edge retracts at the Taylor–Culick speed, √(2σ/ρh), so it races through thin film and crawls through thick film. The time the edge reaches every point is found by solving the eikonal equation on the sphere, which gives the true uneven shape of the hole. A real burst lasts a few milliseconds; the slow motion slider stretches that out, and the film's own flow is frozen meanwhile because it is thousands of times slower.</p>
+    <p><b>Burst.</b> The hole opens at the thinnest point of the film as measured at that instant, or where you tap the bubble in bubble mode. Its edge retracts at the Taylor–Culick speed, √(2σ/ρh), so it races through thin film and crawls through thick film. The time the edge reaches every point is found by solving the eikonal equation on the sphere, which gives the true uneven shape of the hole. A real burst lasts a few milliseconds; the slow motion slider stretches that out, and the film's own flow is frozen meanwhile because it is thousands of times slower.</p>
     <p><b>Spray.</b> The rim sheds droplets as it goes. Each drawn droplet stands for many real ones. They leave along the film at the local rim speed with a diameter from the Lhuissier–Villermaux scaling, R<sup>3/8</sup>h<sup>5/8</sup> (about 10 μm), then slow under air drag with a finite-Reynolds-number correction and settle under gravity. The scaling's prefactor is of order one and is taken as one. Droplets are drawn far larger than life so they can be seen.</p>
     <p><b>Escaping air.</b> While film remains, its tension keeps the air inside about 4σ/R above the room (4 Pa), which drives a jet out of the hole at about 2.6 m/s by Bernoulli's law. The jet is modelled as a column the width of the hole that fades with distance; it carries nearby droplets along, and the bubble shrinks by the volume that leaves. The hole is treated as round for this purpose and the air inside is not otherwise simulated.</p>
     <p>Assumed throughout the burst: a 6 cm bubble, surface tension 30 mN/m, water's density, and air at room conditions. The slower retraction measured in the very thinnest black films is not included.</p>
@@ -149,8 +149,8 @@ details b{color:var(--ink);font-weight:500}
   <div class="group">
     <h2>Bubble mode</h2>
     <button class="life" id="life" aria-pressed="false">Play a bubble's life, fresh to pop</button>
-    <p class="cap" id="lifecap">Blows a fresh bubble and lets gravity and evaporation thin it until it bursts at its thinnest point. Then a new one.</p>
-    <div class="presets"><button id="popbtn">Pop it now</button></div>
+    <p class="cap" id="lifecap">Blows a fresh bubble and lets gravity and evaporation thin it until it bursts at its thinnest point. Then a new one. While it plays, tap the bubble to pop it at that spot.</p>
+    <div class="presets" style="justify-content:flex-end"><button id="popbtn">Pop it now</button></div>
     <div class="row"><label for="drainK">Drainage speed</label><output id="o-drainK"></output>
       <input type="range" id="drainK" min="0" max="3" step="0.01"></div>
     <div class="row"><label for="evap">Evaporation</label><output id="o-evap"></output>
@@ -680,7 +680,17 @@ cv.addEventListener("pointermove",e=>{
 const up=e=>{if(!pts.delete(e.pointerId))return;
   if(!pts.size){cv.classList.remove("drag");multi=false;
     const now=performance.now();
-    if(tap&&e.type==="pointerup"&&now-tap.t<250){
+    if(tap&&e.type==="pointerup"&&now-tap.t<250&&state.life&&burstMs<0&&sim){
+      // bubble mode: a tap bursts the film at the point on the front surface under the finger
+      const s=toS({clientX:tap.x,clientY:tap.y}),ux=state.panX+s[0]/state.zoom,uy=state.panY+s[1]/state.zoom;
+      const cy=Math.cos(state.yaw),sy=Math.sin(state.yaw),cp=Math.cos(state.pitch),sp=Math.sin(state.pitch);
+      const ro=[4*cp*sy,4*sp,4*cp*cy],rd=[-cp*sy*3.1+cy*ux-sy*sp*uy,-sp*3.1+cp*uy,-cp*cy*3.1-sy*ux-cy*sp*uy],l=Math.hypot(rd[0],rd[1],rd[2]);
+      for(let k=0;k<3;k++)rd[k]/=l;
+      const b=ro[0]*rd[0]+ro[1]*rd[1]+ro[2]*rd[2],c2=16-b*b;
+      if(c2<1){const t=-b-Math.sqrt(1-c2),st=readStats()||{min:state.mean*Math.exp(-state.grav),max:state.mean*Math.exp(state.grav)};
+        st.dir=[ro[0]+rd[0]*t,ro[1]+rd[1]*t,ro[2]+rd[2]*t];pop(st);}
+      lastTap=null;
+    }else if(tap&&e.type==="pointerup"&&now-tap.t<250){
       if(lastTap&&now-lastTap.t<350&&Math.hypot(tap.x-lastTap.x,tap.y-lastTap.y)<30){Object.assign(state,{zoom:1,panX:0,panY:0});sync();lastTap=null;}
       else lastTap={x:tap.x,y:tap.y,t:now};}
     tap=null;}};
