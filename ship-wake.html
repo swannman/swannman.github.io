@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kelvin wake simulator</title>
-<meta name="claude:search" content="Interactive ship wake simulator. Pick a boat, its speed and the water depth, and see the wake from above as an aerial photo would show it, plus a side view of the hull showing how it sits in the water and how the water moves below the surface. Two fingers (or mouse drag and Ctrl-scroll) zoom and pan the top view. Readouts cover wake angle, wave drag, sinkage, trim and water under the keel. The default scene is a Washington State ferry at 18 knots.">
+<title>Boat wake simulator</title>
+<meta name="claude:search" content="Interactive boat and ship wake simulator (Kelvin wake). Pick a boat, its speed and the water depth, and see the wake from above as an aerial photo would show it, plus a side view of the hull showing how it sits in the water and how the water moves below the surface. Two fingers (or mouse drag and Ctrl-scroll) zoom and pan the top view. Readouts cover wake angle, wave drag, sinkage, trim and water under the keel. The default scene is a Washington State ferry at 18 knots.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -75,7 +75,7 @@ input[type=range]{width:100%;accent-color:var(--accent);margin:0;height:40px}
 </style>
 <div class="side">
 <aside class="controls">
-  <h1>Kelvin wake simulator</h1>
+  <h1>Boat wake simulator</h1>
   <div class="grp"><small>Boat</small>
     <div class="row"><label for="boat">Type</label><select id="boat"></select><p id="boatInfo"></p></div>
     <div class="row"><label for="speed">Speed <output id="oSpeed"></output></label><input type="range" id="speed" min="1" max="25" step="0.5"></div>
