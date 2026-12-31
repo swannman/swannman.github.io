@@ -718,22 +718,28 @@ function pointInConvexPoly(px, py, corners) {
 //   direct ray (with knife-edge loss when it grazes a corner)
 //   through-building ray (entry loss per wall crossed)
 //   wall reflections, 1st order always, 2nd order when maxBounces >= 2
+//   reflected rays bent at a corner (reflection then diffraction and the reverse),
+//     which also carry the reflected field smoothly past the ends of a wall
+//   reflections off the inside faces of the building the Tx or the Rx is in
 //   diffraction around building corners, single and corner-to-corner double
 //   diffraction over the roofs of the buildings the direct ray crosses
+// Tx power and the two antenna gains only scale the result (mp.link_mW): everything
+// evalPoint returns is path gain, independent of them.
 // ============================================================================
 const C0 = 299792458;                 // m/s
 const FLOOR_DBM = -150;               // documented floor: nothing is reported below this
 const GEOM_EPS = 1e-6;                // m, buildings are shrunk by this for ray tests
 const GEOM_TOL = 1e-4;                // m, a wall hit this close to a ray end is not a crossing
 const V_LIT = 0.78;                   // knife-edge loss is zero for v <= -0.78 (ITU-R P.526)
+const V_T1 = 3, V_T2 = 4;             // edge terms of reflected rays fade to nothing between these v
 
 // ITU-R P.2040-3 Table 3: eps_r = a * f^b, sigma = c * f^d  (f in GHz, sigma in S/m)
 const MATERIALS = {
-  concrete: { label: 'Concrete', a: 5.24, b: 0, c: 0.0462, d: 0.7822 },
-  brick:    { label: 'Brick',    a: 3.91, b: 0, c: 0.0238, d: 0.16 },
-  glass:    { label: 'Glass',    a: 6.31, b: 0, c: 0.0036, d: 1.3394 },
-  wood:     { label: 'Wood',     a: 1.99, b: 0, c: 0.0047, d: 1.0718 },
-  metal:    { label: 'Metal',    a: 1,    b: 0, c: 1e7,    d: 0 },
+  concrete: { label: 'Concrete', a: 5.24, b: 0, c: 0.0462, d: 0.7822, thickness_m: 0.20 },
+  brick:    { label: 'Brick',    a: 3.91, b: 0, c: 0.0238, d: 0.16,   thickness_m: 0.22 },
+  glass:    { label: 'Glass',    a: 6.31, b: 0, c: 0.0036, d: 1.3394, thickness_m: 0.010 },
+  wood:     { label: 'Wood',     a: 1.99, b: 0, c: 0.0047, d: 1.0718, thickness_m: 0.04 },
+  metal:    { label: 'Metal',    a: 1,    b: 0, c: 1e7,    d: 0,      thickness_m: 0.002 },
 };
 const GROUND_MATERIAL = { a: 15, b: -0.1, c: 0.035, d: 1.63 };   // P.2040-3 "medium dry ground"
 
@@ -741,6 +747,7 @@ const GROUND_MATERIAL = { a: 15, b: -0.1, c: 0.035, d: 1.63 };   // P.2040-3 "me
 const ENTRY_CLASSES = {
   traditional: { label: 'Traditional',         r: 12.64, s: 3.72,  t: 0.96, w: 9.1,  x: -3.0 },
   efficient:   { label: 'Thermally efficient', r: 28.19, s: -3.00, t: 8.48, w: 27.8, x: -2.9 },
+  slab:        { label: 'One wall of the chosen material', slab: true },   // slab transmission at normal incidence (ITU-R P.2040)
   opaque:      { label: 'Opaque (no entry)',   opaque: true },
 };
 
@@ -755,18 +762,25 @@ const DEFAULT_PARAMS = {
   wallMaterial: 'concrete', // key of MATERIALS
   buildingHeight_m: 10,     // default roof height; a building may override with b.height
   entryLoss: 'traditional', // key of ENTRY_CLASSES
+  indoorLoss_dBpm: 0.5,     // extra loss per metre travelled inside a building (3GPP TR 38.901 O2I: 0.5 dB/m)
+  wallModel: 'halfspace',   // 'halfspace' (thick wall) or 'slab' (finite thickness, ITU-R P.2040) for reflections
+  wallThickness_m: 0,       // slab thickness; 0 means the default of the wall material (MATERIALS[..].thickness_m)
+  edgePaths: true,          // reflected rays bent at corners and wall ends (reflection + diffraction)
+  innerReflections: true,   // reflections off the inside faces of the building the Tx or the Rx is in
 };
 
 const MODEL_ASSUMPTIONS =
   'What this map shows: the local-mean received power in dBm from one 915 MHz transmitter. ' +
   'Received power = Tx power + Tx antenna gain + Rx antenna gain - path loss. Both antennas are ' +
   'treated as omnidirectional and vertically polarised.\n' +
-  'Geometry: a 2D plan view. Buildings are rectangles with flat roofs of one height. Rays travel ' +
-  'in straight lines in the plan, plus two vertical-plane terms: a ground reflection and ' +
-  'diffraction over the roofs.\n' +
+  'Geometry: a 2D plan view. Buildings are rectangles with flat roofs, each with its own height ' +
+  'or the default height. Rays travel in straight lines in the plan, plus two vertical-plane ' +
+  'terms: a ground reflection and diffraction over the roofs.\n' +
   'Paths included: the direct ray; rays that pass through buildings; reflections off walls (one ' +
-  'bounce in previews, up to two in the full pass); diffraction around building corners (one ' +
-  'corner, or two neighbouring corners of the same building); diffraction over rooftops.\n' +
+  'bounce in previews, up to two in the full pass), including the inside faces of the building ' +
+  'the transmitter or receiver is in; diffraction around building corners (one corner, or two ' +
+  'neighbouring corners of the same building); a reflection followed by a corner, or a corner ' +
+  'followed by a reflection; diffraction over rooftops.\n' +
   'Free space: Friis equation, distance clamped at wavelength / 2 pi so the value stays finite at ' +
   'the antenna.\n' +
   'Ground: two-ray model over medium dry ground (ITU-R P.2040) using the Tx and Rx heights. Beyond ' +
@@ -774,17 +788,24 @@ const MODEL_ASSUMPTIONS =
   'used, which gives the familiar 40 dB per decade roll-off. Closer in, the fine interference ' +
   'fringes are replaced by their average so the picture does not depend on grid resolution.\n' +
   'Walls: reflection strength comes from the Fresnel coefficient for the chosen wall material ' +
-  '(ITU-R P.2040) and depends on the angle of incidence. Walls are treated as thick, smooth and ' +
-  'all the same material.\n' +
+  '(ITU-R P.2040) and depends on the angle of incidence. By default a wall is treated as thick; ' +
+  'optionally as a slab of finite thickness, where the result depends strongly on the exact ' +
+  'thickness. Walls are smooth and all the same material. A wall that is lower than the ray ' +
+  'reflects little.\n' +
   'Inside buildings: each wall crossing costs the median building entry loss of ITU-R P.2109 for ' +
-  'the chosen building type. There is no extra loss for interior walls or furniture.\n' +
-  'Diffraction: single knife-edge loss from ITU-R P.526. Two corners in a row use the ' +
-  'Deygout method; rooftops use the Bullington method.\n' +
+  'the chosen building type (or the loss of one slab of the wall material), and every metre ' +
+  'travelled indoors costs a further fixed amount (0.5 dB per metre by default, as in 3GPP TR ' +
+  '38.901). Interior walls and furniture are not modelled one by one.\n' +
+  'Diffraction: single knife-edge loss from ITU-R P.526. A ray that passes close to a corner ' +
+  'without being blocked loses part of its power, so levels change smoothly from light into ' +
+  'shadow for direct and for reflected rays. Two corners in a row use the Deygout method; ' +
+  'rooftops use the Bullington method.\n' +
   'Combining paths: powers are added, not field strengths, so there is no fast fading. Real ' +
   'signals at a fixed spot can swing 10 dB or more either side of the value shown.\n' +
-  'Known limits: no reflection followed by diffraction, at most two wall reflections, no ' +
-  'scattering from rough surfaces, trees, vehicles or terrain, reflected rays switch on and off ' +
-  'sharply at wall ends, and values below ' + FLOOR_DBM + ' dBm are shown as ' + FLOOR_DBM + ' dBm.';
+  'Known limits: at most two wall reflections; at most one corner combined with one reflection; ' +
+  'doubly reflected rays still end sharply at wall ends; a reflected ray bent at a corner is ' +
+  'dropped once it is more than about 25 dB down; no scattering from rough surfaces, trees, ' +
+  'vehicles or terrain; and values below ' + FLOOR_DBM + ' dBm are shown as ' + FLOOR_DBM + ' dBm.';
 
 // ----- small numeric helpers -------------------------------------------------
 // Knife-edge loss J(v) in dB (ITU-R P.526 approximation)
@@ -826,6 +847,30 @@ function fresnelCoeff(cosI, etaRe, etaIm, tm) {
   const den = dr * dr + di * di;
   if (den < 1e-300) return [-1, 0];
   return [(nr * dr + ni * di) / den, (ni * dr - nr * di) / den];
+}
+// Power reflection and transmission of a slab of the given thickness (ITU-R P.2040):
+//   R = R'(1 - e^(-j2q)) / (1 - R'^2 e^(-j2q)),  T = (1 - R'^2) e^(-jq) / (1 - R'^2 e^(-j2q)),
+//   q = (2 pi d / lambda) sqrt(eta - sin^2), R' the half-space coefficient.  Returns [|R|^2, |T|^2].
+function slabCoeffs(cosI, etaRe, etaIm, thick, lambda, tm) {
+  const [rr, ri] = fresnelCoeff(cosI, etaRe, etaIm, tm);
+  const [sr, si] = csqrt(etaRe - (1 - cosI * cosI), etaIm);
+  const k = 2 * Math.PI * thick / lambda, a = k * sr, b = k * si;         // q = a + j b, b <= 0
+  const e2 = Math.exp(2 * b), e1 = Math.exp(b);
+  const Er = e2 * Math.cos(2 * a), Ei = -e2 * Math.sin(2 * a);            // e^(-j2q)
+  const r2r = rr * rr - ri * ri, r2i = 2 * rr * ri;                       // R'^2
+  const dr = 1 - (r2r * Er - r2i * Ei), di = -(r2r * Ei + r2i * Er);
+  const dd = dr * dr + di * di;
+  if (dd < 1e-300) return [1, 0];
+  const nr = rr * (1 - Er) + ri * Ei, ni = ri * (1 - Er) - rr * Ei;
+  const tr = 1 - r2r, ti = -r2i;
+  return [Math.min(1, (nr * nr + ni * ni) / dd), Math.min(1, (tr * tr + ti * ti) * e1 * e1 / dd)];
+}
+// Fade-out of the edge terms of reflected rays: 1 up to v = V_T1, 0 from v = V_T2
+function edgeTaper(v) {
+  if (v <= V_T1) return 1;
+  if (v >= V_T2) return 0;
+  const x = (V_T2 - v) / (V_T2 - V_T1);
+  return x * x * (3 - 2 * x);
 }
 // Median building entry loss in dB for one wall crossing (ITU-R P.2109, P = 0.5, horizontal incidence)
 function entryLoss_dB(cls, fGHz) {
@@ -870,9 +915,11 @@ function compileParams(p) {
   const ht = Math.max(0.01, +p.txHeight_m), hr = Math.max(0.01, +p.rxHeight_m);
 
   const reflTab = new Float64Array(REFL_TAB_N + 2);   // |Gamma_TE|^2 against cos(incidence)
+  const slab = p.wallModel === 'slab';
+  const thick = p.wallThickness_m > 0 ? +p.wallThickness_m : (mat.thickness_m || 0.2);
   for (let i = 0; i <= REFL_TAB_N; i++) {
-    const [re, im] = fresnelCoeff(i / REFL_TAB_N, wEtaRe, wEtaIm, false);
-    reflTab[i] = Math.min(1, re * re + im * im);
+    if (slab) reflTab[i] = slabCoeffs(i / REFL_TAB_N, wEtaRe, wEtaIm, thick, lambda, false)[0];
+    else { const [re, im] = fresnelCoeff(i / REFL_TAB_N, wEtaRe, wEtaIm, false); reflTab[i] = Math.min(1, re * re + im * im); }
   }
   reflTab[REFL_TAB_N + 1] = reflTab[REFL_TAB_N];
 
@@ -884,8 +931,11 @@ function compileParams(p) {
   }
   gainTab[GAIN_TAB_N + 1] = gainTab[GAIN_TAB_N];
 
-  const le_dB = entryLoss_dB(ENTRY_CLASSES[p.entryLoss], fGHz);
+  const cls = ENTRY_CLASSES[p.entryLoss];
+  const slabT = slabCoeffs(1, wEtaRe, wEtaIm, thick, lambda, false)[1];
+  const le_dB = cls && cls.slab ? (slabT > 0 ? -10 * Math.log10(slabT) : Infinity) : entryLoss_dB(cls, fGHz);
   const le = isFinite(le_dB) ? Math.pow(10, -le_dB / 10) : 0;
+  const indoor = Math.max(0, +p.indoorLoss_dBpm || 0);
   const leTab = new Float64Array(16);
   for (let i = 0; i < 16; i++) leTab[i] = Math.pow(le, i);
   leTab[0] = 1;
@@ -902,6 +952,12 @@ function compileParams(p) {
     breakpoint_m: 4 * ht * hr / lambda,
     reflTab, gainTab, gLn0, gInv: 1 / gStep,
     floor_dBm: FLOOR_DBM,
+    indoorLoss_dBpm: indoor, kIn: indoor * Math.LN10 / 10,     // power falls as exp(-kIn * metres indoors)
+    wallModel: slab ? 'slab' : 'halfspace', wallThickness_m: thick, slabTransmission_dB: slabT > 0 ? -10 * Math.log10(slabT) : Infinity,
+    edge: p.edgePaths !== false, inner: p.innerReflections !== false,
+    exLit: (V_LIT / 2) * (V_LIT / 2) * lambda,                 // excess path below which a grazing ray loses power
+    exMax: (V_T2 / 2) * (V_T2 / 2) * lambda,                   // excess path beyond which an edge term of a reflected ray is dropped
+    exNear: (V_T2 / 2) * (V_T2 / 2) * lambda,
   };
 }
 
@@ -929,9 +985,11 @@ function lePow(mp, n) { return n < 16 ? mp.leTab[n] : Math.pow(mp.le, n); }
 // `memo` (optional) is a slot in sc.blk: the building that pushed the count over the
 // budget last time is tried first, since a neighbouring receiver is usually blocked
 // by the same one. The result does not depend on the order of the buildings.
+let _inLen = 0;      // metres of the last segCross segment that lie inside buildings (valid when it did not return -1)
 function segCross(sc, x1, y1, x2, y2, budget, memo) {
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.sqrt(dx * dx + dy * dy);
+  _inLen = 0;
   if (len < 1e-9) return 0;
   const ux = dx / len, uy = dy / len;
   const loX = x1 < x2 ? x1 : x2, hiX = x1 < x2 ? x2 : x1;
@@ -965,21 +1023,26 @@ function segCross(sc, x1, y1, x2, y2, budget, memo) {
       if (tE > GEOM_TOL) n++;
       if (tX < len - GEOM_TOL) n++;
       if (n > budget) { if (memo !== undefined) sc.blk[memo] = b; return -1; }
+      _inLen += tX - tE;
     }
   }
   return n;
 }
 
-// Index of the building that strictly contains the point, or -1
-function buildingAt(sc, px, py) {
+// Index of the building that contains the point, or -1. By default the point must be
+// strictly inside. With onWall = true a point on a wall (within GEOM_EPS) counts as
+// inside too: that is how the two ends of a link are classified, so that a ray never
+// reaches an end point "from within the wall".
+function buildingAt(sc, px, py, onWall) {
+  const thr = onWall ? GEOM_EPS : -GEOM_EPS;
   const eP = sc.eP, bb = sc.bbox, nB = sc.nB;
   for (let b = 0; b < nB; b++) {
     const q = b * 4;
-    if (px < bb[q] || px > bb[q + 1] || py < bb[q + 2] || py > bb[q + 3]) continue;
+    if (px < bb[q] - thr || px > bb[q + 1] + thr || py < bb[q + 2] - thr || py > bb[q + 3] + thr) continue;
     const o = b * 16;
     let inside = true;
     for (let k = 0; k < 16; k += 4) {
-      if ((px - eP[o + k]) * eP[o + k + 2] + (py - eP[o + k + 1]) * eP[o + k + 3] >= -GEOM_EPS) { inside = false; break; }
+      if ((px - eP[o + k]) * eP[o + k + 2] + (py - eP[o + k + 1]) * eP[o + k + 3] >= thr) { inside = false; break; }
     }
     if (inside) return b;
   }
@@ -1003,7 +1066,17 @@ function buildScene(buildings, antennaX, antennaY, params) {
     dTx: new Float64Array(nC),          // distance Tx -> corner
     txCross: new Int8Array(nC),         // walls crossed Tx -> corner, -1 if blocked
     dRx: new Float64Array(nC),          // scratch, per receiver
-    rxCross: new Int8Array(nC),         // scratch, per receiver
+    rxCross: new Int8Array(nC),         // scratch, per receiver (valid where rxStamp equals stamp)
+    rxStamp: new Int32Array(nC), rxIn: new Float64Array(nC), stamp: 0,   // scratch: see rxCrossAt
+    txIn: new Float64Array(nC),         // metres indoors on Tx -> corner
+    inX: new Float64Array(nC), inY: new Float64Array(nC), inOK: new Uint8Array(nC),   // Tx mirrored in walls it sees from the inside
+    litStamp: null,                     // scratch: wall images that reach the receiver as a plain reflection
+    // corners each wall image can see (built on first use, see buildEdgePairs)
+    pOff: null, pMid: null, pCone: null, exMaxHint: 0, pFreq: 0, pKx: null, pKy: null, pS: null, pC: null, pKind: null, pCos: null, pPre: null, pIn: null, pHx: null, pHy: null,
+    dCC: new Float64Array(nC * nC),     // distance corner -> corner
+    seeOff: new Int32Array(nC).fill(-1), seeLen: new Int32Array(nC), seeList: new Int32Array(64), seeN: 0,   // see buildSeeList
+    txEx: new Float64Array(nC),         // smallest excess path another corner adds to the leg Tx -> corner
+    legEx: new Float64Array(nC), legStamp: new Int32Array(nC),          // scratch: see rxLegExcess
     blk: new Int16Array(nC).fill(-1),   // scratch: building that last blocked corner -> receiver (see segCross)
     txB: -1,
     n1: 0, i1x: null, i1y: null, i1w: null,
@@ -1030,13 +1103,24 @@ function buildScene(buildings, antennaX, antennaY, params) {
     sc.bctr[b * 4 + 2] = (maxX - minX) / 2 + 1e-7; sc.bctr[b * 4 + 3] = (maxY - minY) / 2 + 1e-7;
     sc.bH[b] = (typeof bd.height === 'number' && bd.height > 0) ? bd.height : p.buildingHeight_m;
   }
-  sc.txB = buildingAt(sc, antennaX, antennaY);
+  sc.txB = buildingAt(sc, antennaX, antennaY, true);
   const txBudget = sc.txB >= 0 ? 1 : 0;
   for (let c = 0; c < nC; c++) {
     const b = c >> 2, x = sc.cX[c], y = sc.cY[c];
     sc.cOK[c] = buildingAt(sc, x, y) < 0 ? 1 : 0;
     sc.dTx[c] = Math.sqrt((x - antennaX) * (x - antennaX) + (y - antennaY) * (y - antennaY));
     sc.txCross[c] = (sc.cOK[c] && b !== sc.txB) ? segCross(sc, antennaX, antennaY, x, y, txBudget) : -1;
+    sc.txIn[c] = sc.txCross[c] >= 0 ? _inLen : 0;
+  }
+  for (let a = 0; a < nC; a++) for (let b = 0; b < nC; b++) sc.dCC[a * nC + b] = Math.hypot(sc.cX[a] - sc.cX[b], sc.cY[a] - sc.cY[b]);
+  for (let c = 0; c < nC; c++) {
+    let best = Infinity;
+    for (let x = 0; x < nC; x++) {
+      if (x === c || !sc.cOK[x] || (x >> 2) === sc.txB) continue;
+      const e = sc.dTx[x] + sc.dCC[x * nC + c] - sc.dTx[c];
+      if (e < best) best = e;
+    }
+    sc.txEx[c] = best;
   }
   for (let c = 0; c < nC; c++) {
     const c2 = (c & ~3) | ((c + 1) & 3);
@@ -1053,6 +1137,14 @@ function buildScene(buildings, antennaX, antennaY, params) {
     if (dist <= GEOM_EPS) continue;
     i1x.push(antennaX - 2 * dist * nx); i1y.push(antennaY - 2 * dist * ny); i1w.push(w);
   }
+  // Inside faces: walls the Tx lies behind (it sees their inner face if it, or the receiver, is in that building)
+  for (let w = 0; w < nC; w++) {
+    const o = w * 4, nx = sc.eP[o + 2], ny = sc.eP[o + 3];
+    const dist = (antennaX - sc.eP[o]) * nx + (antennaY - sc.eP[o + 1]) * ny;
+    if (dist >= -GEOM_EPS || !sc.eClear[w]) continue;
+    sc.inX[w] = antennaX - 2 * dist * nx; sc.inY[w] = antennaY - 2 * dist * ny; sc.inOK[w] = 1;
+  }
+  sc.litStamp = new Int32Array(i1w.length);
   sc.n1 = i1w.length; sc.i1x = Float64Array.from(i1x); sc.i1y = Float64Array.from(i1y); sc.i1w = Int32Array.from(i1w);
   // Second-order images are built on first use (buildSecondOrder): the one-bounce
   // preview passes never need them.
@@ -1089,6 +1181,85 @@ function buildSecondOrder(sc) {
   sc.i2ax = Float64Array.from(i2ax); sc.i2ay = Float64Array.from(i2ay);
 }
 
+// Corners that each first-order wall image can act through (see evalPoint):
+//   kind 0  reflection then diffraction: the image sees corner K through its wall
+//           (the two ends of the wall itself are always among them);
+//   kind 1  diffraction then reflection: the Tx sees corner C, which faces the wall;
+//           K is C mirrored in the wall.
+// Stored per pair: K, |image -> K|, the corner index, the cosine of incidence at the
+// wall (kind 0), walls crossed and metres indoors on the legs that do not depend on
+// the receiver, and the specular point (kind 0).
+function buildEdgePairs(sc, mp) {
+  const n1 = sc.n1, nC = sc.nC, eP = sc.eP, ax = sc.ax, ay = sc.ay, txBudget = sc.txB >= 0 ? 1 : 0;
+  sc.exMaxHint = mp.exMax; sc.pFreq = mp.lambda;
+  const off = new Int32Array(n1 + 1), kx = [], ky = [], ps = [], pc = [], kind = [], pcos = [], ppre = [], pin = [], phx = [], phy = [];
+  const mid = new Int32Array(n1), cone = new Float64Array(n1 * 3), exMax = sc.exMaxHint;
+  const sortRun = (q0, q1) => {                               // order pairs q0 .. q1-1 by distance from the image
+    const idx = []; for (let q = q0; q < q1; q++) idx.push(q);
+    idx.sort((a, b) => ps[a] - ps[b]);
+    for (const arr of [kx, ky, ps, pc, kind, pcos, ppre, pin, phx, phy]) { const cp = idx.map((q) => arr[q]); for (let k = 0; k < cp.length; k++) arr[q0 + k] = cp[k]; }
+  };
+  for (let i = 0; i < n1; i++) {
+    off[i] = pc.length;
+    const w = sc.i1w[i], o = w * 4, wx = eP[o], wy = eP[o + 1], nx = eP[o + 2], ny = eP[o + 3], len = sc.eLen[w];
+    const wN = (w & ~3) | ((w + 1) & 3), bW = w >> 2, ix = sc.i1x[i], iy = sc.i1y[i];
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass === 1) { sortRun(off[i], pc.length); mid[i] = pc.length; }
+      for (let c = 0; c < nC; c++) {
+        const b = c >> 2;
+        if (!sc.cOK[c] || b === sc.txB) continue;
+        const x = sc.cX[c], y = sc.cY[c];
+        const isEnd = c === w || c === wN;
+        const sd = (x - wx) * nx + (y - wy) * ny;              // how far the corner is in front of the wall
+        if (!isEnd && (b === bW || sd <= 1e-6)) continue;
+        if (pass === 1) {
+          if (!isEnd && sc.txCross[c] >= 0) {
+            kx.push(x - 2 * sd * nx); ky.push(y - 2 * sd * ny); ps.push(sc.dTx[c]); pc.push(c); kind.push(1); pcos.push(0); ppre.push(sc.txCross[c]); pin.push(sc.txIn[c]); phx.push(0); phy.push(0);
+          }
+          continue;
+        }
+        const rx = x - ix, ry = y - iy, s = Math.sqrt(rx * rx + ry * ry), den = rx * nx + ry * ny;
+        if (s < 1e-9 || den <= 1e-12) continue;
+        if (isEnd) {
+          if (sc.txCross[c] >= 0) { kx.push(x); ky.push(y); ps.push(s); pc.push(c); kind.push(0); pcos.push(den / s); ppre.push(sc.txCross[c]); pin.push(sc.txIn[c]); phx.push(x); phy.push(y); }
+          continue;
+        }
+        const t = ((wx - ix) * nx + (wy - iy) * ny) / den;
+        if (t > 1e-9 && t < 1) {
+          const hx = ix + t * rx, hy = iy + t * ry, u = (hy - wy) * nx - (hx - wx) * ny;
+          if (u >= -1e-6 && u <= len + 1e-6) {
+            const c1 = segCross(sc, ax, ay, hx, hy, txBudget), l1 = _inLen;
+            if (c1 >= 0 && segCross(sc, hx, hy, x, y, 0) >= 0) {
+              kx.push(x); ky.push(y); ps.push(s); pc.push(c); kind.push(0); pcos.push(den / s); ppre.push(c1); pin.push(l1); phx.push(hx); phy.push(hy);
+            }
+          }
+        }
+      }
+    }
+    sortRun(mid[i], pc.length);
+    // cone from the image that holds every corner of the first run, widened by the largest
+    // angle at which a corner at that distance can still matter: (unit axis x, y, cos half-angle)
+    let cxs = 0, cys = 0;
+    for (let q = off[i]; q < mid[i]; q++) { cxs += (kx[q] - ix) / ps[q]; cys += (ky[q] - iy) / ps[q]; }
+    const cl = Math.hypot(cxs, cys), q3 = i * 3;
+    cone[q3 + 2] = -2;                                       // no usable cone: never skip
+    if (mid[i] > off[i] && cl > 1e-9) {
+      cxs /= cl; cys /= cl;
+      let half = 0;
+      for (let q = off[i]; q < mid[i]; q++) {
+        const cs = ((kx[q] - ix) * cxs + (ky[q] - iy) * cys) / ps[q];
+        const wide = exMax < 2 * ps[q] ? Math.acos(1 - exMax / ps[q]) : Math.PI;
+        half = Math.max(half, Math.acos(Math.max(-1, Math.min(1, cs))) + wide + 1e-6);
+      }
+      cone[q3] = cxs; cone[q3 + 1] = cys; cone[q3 + 2] = half >= Math.PI ? -2 : Math.cos(half);
+    }
+  }
+  off[n1] = pc.length;
+  sc.pOff = off; sc.pMid = mid; sc.pCone = cone; sc.pKx = Float64Array.from(kx); sc.pKy = Float64Array.from(ky); sc.pS = Float64Array.from(ps);
+  sc.pC = Int32Array.from(pc); sc.pKind = Uint8Array.from(kind); sc.pCos = Float64Array.from(pcos);
+  sc.pPre = Int8Array.from(ppre); sc.pIn = Float64Array.from(pin); sc.pHx = Float64Array.from(phx); sc.pHy = Float64Array.from(phy);
+}
+
 // ----- per-receiver evaluation -------------------------------------------------
 // Component slots in the `out` array (linear path gain, before Tx power and antenna gains)
 const C_DIRECT = 0, C_THROUGH = 1, C_REFLECTED = 2, C_DIFFRACTED = 3, C_ROOFTOP = 4, C_COUNT = 5;
@@ -1099,6 +1270,10 @@ function vFromExcess(mp, excess) { return excess > 0 ? 2 * Math.sqrt(excess / mp
 
 // Path gain of Tx -> corner 1 -> corner 2 -> Rx along a wall of length len.
 // t1, r1: distances of corner 1 from Tx and Rx; t2, r2: the same for corner 2.
+// Deygout: the corner with the larger v on the whole path is the main edge, the other
+// is taken on the sub-path beyond it. With v taken from excess path lengths the two
+// orderings give the same loss where the main edge changes (v1 = v2 exactly when the
+// two sub-path excesses are equal), so there is no step inside the zone.
 function doubleDiffraction(mp, d, len, t1, r1, t2, r2) {
   const v1 = vFromExcess(mp, t1 + r1 - d), v2 = vFromExcess(mp, t2 + r2 - d);
   const f = v1 >= v2
@@ -1107,23 +1282,89 @@ function doubleDiffraction(mp, d, len, t1, r1, t2, r2) {
   return pathGain(mp, t1 + len + r2) * f;
 }
 
+// A diffracted ray that adds less than this fraction to what is already summed does not get its grazing losses worked out
+const NEGLIGIBLE = 1e-4;
+// Walls crossed from corner c to the receiver, worked out once per receiver and corner
+function rxCrossAt(sc, c, px, py, bRx) {
+  if (sc.rxStamp[c] === sc.stamp) return sc.rxCross[c];
+  sc.rxStamp[c] = sc.stamp;
+  const r = segCross(sc, sc.cX[c], sc.cY[c], px, py, bRx, c);
+  sc.rxIn[c] = _inLen;
+  return (sc.rxCross[c] = r);
+}
+
+// Smallest excess path (m) that any corner adds to the leg corner c -> receiver, i.e.
+// how closely that leg passes another corner. Worked out once per receiver and corner.
+function rxLegExcess(sc, c) {
+  if (sc.legStamp[c] === sc.stamp) return sc.legEx[c];
+  sc.legStamp[c] = sc.stamp;
+  const dRx = sc.dRx, dCC = sc.dCC, nC = sc.nC, r = dRx[c];
+  let best = Infinity;
+  for (let x = 0, o = c * nC; x < nC; x++) {
+    const rx = dRx[x];
+    if (rx < 0 || x === c) continue;
+    const e = dCC[o + x] + rx - r;
+    if (e < best) best = e;
+  }
+  return (sc.legEx[c] = best);
+}
+// Loss factor (0.25 .. 1) for a ray that passes a corner with the given excess path on its lit side
+function grazeFactor(mp, excess) { return excess < mp.exLit ? knifeEdgeFactor(-vFromExcess(mp, excess)) : 1; }
+// Smallest excess path any usable corner adds to the straight leg (x1, y1) -> (x2, y2), capped at lim
+function legMinExcess(sc, x1, y1, x2, y2, lim) {
+  const dx = x2 - x1, dy = y2 - y1, L = Math.sqrt(dx * dx + dy * dy);
+  if (L < 1e-6) return lim;
+  const inv = 1 / L, cX = sc.cX, cY = sc.cY, dRx = sc.dRx;
+  let best = lim;
+  for (let c = 0, nC = sc.nC; c < nC; c++) {
+    if (dRx[c] < 0) continue;
+    const vx = cX[c] - x1, vy = cY[c] - y1;
+    const s = (vx * dx + vy * dy) * inv;
+    if (s <= 0 || s >= L) continue;
+    const q = (vx * dy - vy * dx) * inv;
+    if (q * q >= best * L * 0.5) continue;
+    const ex = Math.sqrt(s * s + q * q) + Math.sqrt((L - s) * (L - s) + q * q) - L;
+    if (ex < best) best = ex;
+  }
+  return best;
+}
+// Corners of other buildings that corner c can see (no wall crossed), listed on first use
+function buildSeeList(sc, c) {
+  const nC = sc.nC, bc = c >> 2, list = [];
+  for (let x = 0; x < nC; x++) {
+    if ((x >> 2) === bc || !sc.cOK[x] || !sc.cOK[c]) continue;
+    if (segCross(sc, sc.cX[c], sc.cY[c], sc.cX[x], sc.cY[x], 0) >= 0) list.push(x);
+  }
+  if (sc.seeN + list.length > sc.seeList.length) { const g = new Int32Array(Math.max(sc.seeList.length * 2, sc.seeN + list.length)); g.set(sc.seeList.subarray(0, sc.seeN)); sc.seeList = g; }
+  sc.seeOff[c] = sc.seeN; sc.seeLen[c] = list.length;
+  for (const x of list) sc.seeList[sc.seeN++] = x;
+}
+
 // Fills out[0..4] with the path gain of each component at receiver (px, py).
 // Returns the plan distance from the transmitter.
-function evalPoint(px, py, maxBounces, sc, mp, out) {
+// `rec` (optional array) collects one record per contributing path, with its
+// geometry: only computeBreakdownAt passes it, the grid passes never do.
+function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
   out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0; out[4] = 0;
   const ax = sc.ax, ay = sc.ay, nB = sc.nB, nC = sc.nC;
   const ddx = px - ax, ddy = py - ay;
   const d = Math.sqrt(ddx * ddx + ddy * ddy);
-  const txB = sc.txB, rxB = nB ? buildingAt(sc, px, py) : -1;
+  const txB = sc.txB, rxB = nB ? buildingAt(sc, px, py, true) : -1;
   const same = rxB >= 0 && rxB === txB;
   const bTx = (txB >= 0 && !same) ? 1 : 0, bRx = (rxB >= 0 && !same) ? 1 : 0;
   const nEnd = bTx + bRx;                       // wall crossings forced by indoor end points
+  const indoorEnds = txB >= 0 || rxB >= 0;
+  const kIn = indoorEnds ? mp.kIn : 0;          // per-metre indoor loss on rays other than the direct one
   const ht = mp.ht, hr = mp.hr, dh = ht - hr, lambda = mp.lambda;
   const d3 = Math.sqrt(d * d + dh * dh);
   const eP = sc.eP, bb = sc.bbox, cX = sc.cX, cY = sc.cY, dTx = sc.dTx, dRx = sc.dRx;
+  const edge = mp.edge;
+  const stamp = sc.stamp = (sc.stamp + 1) | 0;
 
-  // ---- direct ray: count wall crossings, collect the roof edges it passes over
-  let n = 0, roof = false, sT = -Infinity, sR = -Infinity, maxSigned = -Infinity;
+  // ---- direct ray: count wall crossings, indoor length, and the roof edges it passes over
+  let n = 0, roof = false, sT = -Infinity, sR = -Infinity, maxSigned = -Infinity, lin = 0, linEnd = 0;
+  let cuts = null, roofT0 = Infinity, roofT1 = -Infinity;
+  if (rec) cuts = [];
   if (d > 1e-9 && nB) {
     const ux = ddx / d, uy = ddy / d;
     const loX = ax < px ? ax : px, hiX = ax < px ? px : ax, loY = ay < py ? ay : py, hiY = ay < py ? py : ay;
@@ -1147,8 +1388,9 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
         }
       }
       if (!hit || tX - tE <= 1e-7) continue;
-      if (tE > GEOM_TOL) n++;
-      if (tX < d - GEOM_TOL) n++;
+      if (tE > GEOM_TOL) { n++; if (cuts) cuts.push(tE); }
+      if (tX < d - GEOM_TOL) { n++; if (cuts) cuts.push(tX); }
+      lin += tX - tE;
       if (b !== txB && b !== rxB) {
         roof = true;
         const H = sc.bH[b];
@@ -1156,32 +1398,42 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
         const s1 = (H - ht) / t1, s2 = (H - hr) / (d - t2);
         if (s1 > sT) sT = s1;
         if (s2 > sR) sR = s2;
+        if (t1 < roofT0) roofT0 = t1;
+        if (t2 > roofT1) roofT1 = t2;
         for (let e = 0; e < 2; e++) {
           const t = e ? t2 : t1;
           const ex = Math.sqrt(t * t + (H - ht) * (H - ht)) + Math.sqrt((d - t) * (d - t) + (H - hr) * (H - hr)) - d3;
           const sg = H > ht - dh * t / d ? ex : -ex;
           if (sg > maxSigned) maxSigned = sg;
         }
-      }
+      } else linEnd += tX - tE;
     }
   }
   const blocked = n > nEnd;
   const gD = pathGain(mp, d);
 
-  // ---- diffraction over the roofs (Bullington equivalent knife-edge)
+  // ---- diffraction over the roofs (Bullington equivalent knife-edge on the direct ray,
+  // ground reflection included, so a roof that is clear of the ray leaves the plain direct level)
   if (roof) {
-    let v;
+    let v, xb = -1, hb = 0;
     if (sT > -dh / d) {
-      const xb = (hr - ht + sR * d) / (sT + sR), hb = ht + sT * xb;
+      xb = (hr - ht + sR * d) / (sT + sR); hb = ht + sT * xb;
       v = vFromExcess(mp, Math.sqrt(xb * xb + (hb - ht) * (hb - ht)) + Math.sqrt((d - xb) * (d - xb) + (hb - hr) * (hb - hr)) - d3);
     } else {
       v = -vFromExcess(mp, -maxSigned);
     }
-    const dc = d3 > mp.dMin ? d3 : mp.dMin;
-    out[C_ROOFTOP] = mp.k4 / (dc * dc) * knifeEdgeFactor(v) * mp.leTab[nEnd];
+    let g = gD * knifeEdgeFactor(v) * mp.leTab[nEnd];
+    if (linEnd > 0 && mp.kIn > 0) g *= Math.exp(-mp.kIn * linEnd);
+    out[C_ROOFTOP] = g;
+    if (rec) {
+      const ux = ddx / d, uy = ddy / d;
+      rec.push({ type: 'rooftop', component: 'rooftop', gain: g, v,
+        points: [[ax, ay], [ax + ux * roofT0, ay + uy * roofT0], [ax + ux * roofT1, ay + uy * roofT1], [px, py]],
+        roofPoint: xb >= 0 ? { x: ax + ux * xb, y: ay + uy * xb, height_m: hb } : null });
+    }
   }
 
-  // ---- distance from the receiver to every usable corner; nearest corner to the direct ray
+  // ---- distance from the receiver to every usable corner; the corner nearest the direct ray
   let minEx = Infinity, minC = -1;
   for (let c = 0; c < nC; c++) {
     const b = c >> 2;
@@ -1196,26 +1448,48 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
   if (!blocked) {
     // Direct ray. Where it grazes a corner (-0.78 < v < 0) part of the first Fresnel
     // zone is cut off: apply the knife-edge loss so the level meets the shadow side.
-    let f = 1;
+    // Other corners close to the ray (the far side of a gap, or the next corner of the same
+    // building) add their loss too, phased in as the ray approaches the boundary so that the
+    // result equals the diffracted ray on the shadow side, which carries the same factors.
+    let f = 1, lim = -1;
     if (minC >= 0) {
       const v = -vFromExcess(mp, minEx);
       if (v > -V_LIT) {
         const H = sc.bH[minC >> 2], t = dTx[minC], r = dRx[minC];
         const exR = Math.sqrt(t * t + (H - ht) * (H - ht)) + Math.sqrt(r * r + (H - hr) * (H - hr)) - d3;
         const vR = (H > ht - dh * t / (t + r + 1e-12)) ? vFromExcess(mp, exR) : -vFromExcess(mp, exR);
-        f = knifeEdgeFactor(v) + knifeEdgeFactor(vR) + mp.leTab[2];
-        if (f > 1) f = 1;
+        let k1 = knifeEdgeFactor(v);
+        const kn = grazeFactor(mp, sc.txEx[minC]) * grazeFactor(mp, rxLegExcess(sc, minC));
+        if (kn < 1) k1 *= 1 - (1 - k1) / 0.75 * (1 - kn);
+        f = k1 + knifeEdgeFactor(vR) + mp.leTab[2];
+        if (f > 1) f = 1; else lim = minC;
       }
     }
-    out[C_DIRECT] = gD * lePow(mp, n) * f;
+    let g = gD * lePow(mp, n) * f;
+    if (lin > 0 && mp.kIn > 0) g *= Math.exp(-mp.kIn * lin);
+    out[C_DIRECT] = g;
+    if (rec) {
+      const pts = [[ax, ay]];
+      if (cuts.length) { const ux = ddx / d, uy = ddy / d; cuts.sort((a, b) => a - b); for (const t of cuts) pts.push([ax + ux * t, ay + uy * t]); }
+      pts.push([px, py]);
+      rec.push(lim >= 0 ? { type: 'direct-grazing', component: 'direct', gain: g, points: pts, corner: [cX[lim], cY[lim]], factor: f }
+                        : { type: 'direct', component: 'direct', gain: g, points: pts });
+    }
   } else {
-    out[C_THROUGH] = gD * lePow(mp, n);
+    let gT = gD * lePow(mp, n);
+    if (lin > 0 && mp.kIn > 0) gT *= Math.exp(-mp.kIn * lin);
+    out[C_THROUGH] = gT;
+    if (rec) {
+      const ux = ddx / d, uy = ddy / d, pts = [[ax, ay]];
+      cuts.sort((a, b) => a - b);
+      for (const t of cuts) pts.push([ax + ux * t, ay + uy * t]);
+      pts.push([px, py]);
+      rec.push({ type: 'through', component: 'through', gain: gT, points: pts, walls: n, indoor_m: lin });
+    }
 
     // ---- diffraction around corners (only needed where the direct ray is blocked)
-    // Walls crossed corner -> receiver (rxCross) are worked out only for the corners
-    // where the answer can matter: -2 marks "not looked at yet".
-    const txCross = sc.txCross, rxCross = sc.rxCross, eLen = sc.eLen;
-    for (let c = 0; c < nC; c++) rxCross[c] = dRx[c] < 0 ? -1 : -2;
+    const txCross = sc.txCross, eLen = sc.eLen, rxIn = sc.rxIn;
+    const floorSum = gT + out[C_ROOFTOP];
     let diff = 0;
     for (let c = 0; c < nC; c++) {
       if (dRx[c] < 0) continue;
@@ -1223,50 +1497,80 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
       const cNext = base | ((k + 1) & 3), cPrev = base | ((k + 3) & 3);
       const tc = txCross[c];
       let rc = -1;
-      if (tc >= 0) { rc = rxCross[c]; if (rc === -2) rc = rxCross[c] = segCross(sc, cX[c], cY[c], px, py, bRx, c); }
+      if (tc >= 0) rc = rxCrossAt(sc, c, px, py, bRx);
       // single diffraction at corner c
       if (tc >= 0 && rc >= 0) {
         let pw = knifeEdgeFactor(vFromExcess(mp, dTx[c] + dRx[c] - d));
-        // a neighbouring corner of the same building that the ray just clears
-        if (dRx[cNext] >= 0) {
-          let vn = vFromExcess(mp, eLen[c] + dRx[cNext] - dRx[c]);
-          if (vn < V_LIT) pw *= knifeEdgeFactor(-vn);
-          vn = vFromExcess(mp, eLen[c] + dTx[cNext] - dTx[c]);
-          if (vn < V_LIT) pw *= knifeEdgeFactor(-vn);
-        }
-        if (dRx[cPrev] >= 0) {
-          let vn = vFromExcess(mp, eLen[cPrev] + dRx[cPrev] - dRx[c]);
-          if (vn < V_LIT) pw *= knifeEdgeFactor(-vn);
-          vn = vFromExcess(mp, eLen[cPrev] + dTx[cPrev] - dTx[c]);
-          if (vn < V_LIT) pw *= knifeEdgeFactor(-vn);
-        }
-        diff += pathGain(mp, dTx[c] + dRx[c]) * pw * mp.leTab[tc + rc];
+        let g = pathGain(mp, dTx[c] + dRx[c]) * pw * mp.leTab[tc + rc];
+        // any other corner that either leg of the bent ray just clears (not worth
+        // working out for a term that is a negligible part of what is already there)
+        if (g > NEGLIGIBLE * (floorSum + diff)) g *= grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, c));
+        if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[c] + rxIn[c]));
+        diff += g;
+        if (rec) rec.push({ type: 'diffracted', component: 'diffracted', gain: g, points: [[ax, ay], [cX[c], cY[c]], [px, py]] });
       }
-      // double diffraction along the wall c -> cNext (Deygout: main edge on the full
-      // path, second edge on the sub-path), in both directions
+      // double diffraction along the wall c -> cNext, in both directions
       if (sc.eClear[c]) {
         const tn = txCross[cNext];
         if (tc >= 0 && tn < 0) {
           if (rc < 0) {
-            let rn = rxCross[cNext]; if (rn === -2) rn = rxCross[cNext] = segCross(sc, cX[cNext], cY[cNext], px, py, bRx, cNext);
-            if (rn >= 0) diff += doubleDiffraction(mp, d, eLen[c], dTx[c], dRx[c], dTx[cNext], dRx[cNext]) * mp.leTab[tc + rn];
+            const rn = rxCrossAt(sc, cNext, px, py, bRx);
+            if (rn >= 0) {
+              let g = doubleDiffraction(mp, d, eLen[c], dTx[c], dRx[c], dTx[cNext], dRx[cNext]) * mp.leTab[tc + rn];
+              if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[c] + rxIn[cNext]));
+              diff += g;
+              if (rec) rec.push({ type: 'double-diffracted', component: 'diffracted', gain: g, points: [[ax, ay], [cX[c], cY[c]], [cX[cNext], cY[cNext]], [px, py]] });
+            }
           }
         } else if (tn >= 0 && tc < 0) {
-          rc = rxCross[c]; if (rc === -2) rc = rxCross[c] = segCross(sc, cX[c], cY[c], px, py, bRx, c);
+          rc = rxCrossAt(sc, c, px, py, bRx);
           if (rc >= 0) {
-            let rn = rxCross[cNext]; if (rn === -2) rn = rxCross[cNext] = segCross(sc, cX[cNext], cY[cNext], px, py, bRx, cNext);
-            if (rn < 0) diff += doubleDiffraction(mp, d, eLen[c], dTx[cNext], dRx[cNext], dTx[c], dRx[c]) * mp.leTab[tn + rc];
+            const rn = rxCrossAt(sc, cNext, px, py, bRx);
+            if (rn < 0) {
+              let g = doubleDiffraction(mp, d, eLen[c], dTx[cNext], dRx[cNext], dTx[c], dRx[c]) * mp.leTab[tn + rc];
+              if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[cNext] + rxIn[c]));
+              diff += g;
+              if (rec) rec.push({ type: 'double-diffracted', component: 'diffracted', gain: g, points: [[ax, ay], [cX[cNext], cY[cNext]], [cX[c], cY[c]], [px, py]] });
+            }
           }
+        }
+      }
+    }
+    // A corner the Tx sees but the receiver does not (another building is in the way):
+    // carry its diffracted ray on round the corner that hides it, while that second
+    // corner is only just in the way (fades out between v = V_T1 and V_T2).
+    if (edge) {
+      const dCC = sc.dCC, exMax = mp.exMax;
+      for (let c = 0; c < nC; c++) {
+        if (dRx[c] < 0 || txCross[c] < 0 || rxCrossAt(sc, c, px, py, bRx) >= 0) continue;
+        const r = dRx[c], o = c * nC;
+        if (sc.seeOff[c] < 0) buildSeeList(sc, c);
+        const see = sc.seeList;
+        for (let j = sc.seeOff[c], je = j + sc.seeLen[c]; j < je; j++) {
+          const x = see[j], rx = dRx[x];
+          if (rx < 0) continue;
+          const e = dCC[o + x] + rx - r;
+          if (e >= exMax) continue;
+          const rn = rxCrossAt(sc, x, px, py, bRx);
+          if (rn < 0) continue;
+          const vs = vFromExcess(mp, e);
+          let g = doubleDiffraction(mp, d, dCC[o + x], dTx[c], r, dTx[x], rx) * edgeTaper(vs) * mp.leTab[txCross[c] + rn]
+                * grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, x));
+          if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[c] + rxIn[x]));
+          diff += g;
+          if (rec) rec.push({ type: 'double-diffracted', component: 'diffracted', gain: g, points: [[ax, ay], [cX[c], cY[c]], [cX[x], cY[x]], [px, py]] });
         }
       }
     }
     out[C_DIFFRACTED] = diff;
   }
 
-  // ---- first-order wall reflections (image method, Fresnel TE coefficient)
+  // ---- first-order wall reflections (image method, Fresnel coefficient of the wall)
   let refl = 0;
   if (maxBounces >= 1) {
     const i1x = sc.i1x, i1y = sc.i1y, i1w = sc.i1w;
+    if (edge && (sc.pOff === null || sc.pFreq !== mp.lambda)) buildEdgePairs(sc, mp);
+    const pOff = sc.pOff, pKx = sc.pKx, pKy = sc.pKy, pS = sc.pS, litStamp = sc.litStamp;
     let k = 0, kEnd = sc.n1, list = null;
     if (sc.col >= 0) { list = sc.c1list; k = sc.c1off[sc.col]; kEnd = sc.c1off[sc.col + 1]; }
     for (; k < kEnd; k++) {
@@ -1285,10 +1589,133 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
       if (u < -1e-6 || u > sc.eLen[w] + 1e-6) continue; // not on the wall segment
       const c1 = segCross(sc, ax, ay, hx, hy, bTx);
       if (c1 < 0) continue;
+      let li = _inLen;
       const c2 = segCross(sc, hx, hy, px, py, bRx);
       if (c2 < 0) continue;
+      li += _inLen;
       const rd = Math.sqrt(rx * rx + ry * ry);
-      refl += pathGain(mp, rd) * wallReflectance(mp, den / rd) * mp.leTab[c1 + c2];
+      let g = pathGain(mp, rd) * wallReflectance(mp, den / rd) * mp.leTab[c1 + c2];
+      if (kIn > 0 && li > 0) g *= Math.exp(-kIn * li);
+      // the top of the wall as a knife edge: a wall lower than the ray reflects little
+      const clr = sc.bH[w >> 2] - (ht > hr ? ht : hr);
+      if (clr * clr < mp.exLit * rd || clr < 0) g *= wallTopFactor(mp, sc.bH[w >> 2], t * rd, (1 - t) * rd, rd);
+      if (edge) {
+        // the reflected ray grazes a wall end or another corner: same loss as for the direct ray
+        litStamp[i] = stamp;
+        let best = mp.exLit;
+        for (let q = pOff[i], qe = pOff[i + 1]; q < qe; q++) {
+          const m = rd + best - pS[q];
+          if (m <= 0) continue;
+          const kx = px - pKx[q], ky = py - pKy[q], k2 = kx * kx + ky * ky;
+          if (k2 >= m * m) continue;
+          best = pS[q] + Math.sqrt(k2) - rd;
+        }
+        if (best < mp.exLit) g *= knifeEdgeFactor(-vFromExcess(mp, best));
+      }
+      refl += g;
+      if (rec) rec.push({ type: 'reflected', component: 'reflected', gain: g, order: 1, points: [[ax, ay], [hx, hy], [px, py]] });
+    }
+
+    // ---- reflected rays bent at an edge: for every wall image that does NOT reach the
+    // receiver as a plain reflection, the corners that the image can see act as knife
+    // edges (kind 0: reflection then diffraction, which includes the two ends of the
+    // reflecting wall itself; kind 1: diffraction then reflection, corner mirrored in
+    // the wall). They carry the reflected field across its shadow boundaries.
+    if (edge) {
+      const exMax = mp.exMax, pC = sc.pC, pKind = sc.pKind, pCos = sc.pCos, pPre = sc.pPre;
+      for (let i = 0, n1 = sc.n1; i < n1; i++) {
+        if (litStamp[i] === stamp) continue;
+        const q0 = pOff[i], q1 = pOff[i + 1];
+        if (q0 === q1) continue;
+        const ix = i1x[i], iy = i1y[i];
+        const rx = px - ix, ry = py - iy;
+        const rd = Math.sqrt(rx * rx + ry * ry);
+        // The pairs of an image come in two runs, each sorted by distance from the image:
+        // first the corners seen through the wall (they all lie inside a narrow cone from
+        // the image: skip the run when the receiver is well outside it), then the mirrored
+        // corners (they need the receiver in front of the wall).
+        const qm = sc.pMid[i], b3 = i * 3;
+        const run0 = rx * sc.pCone[b3] + ry * sc.pCone[b3 + 1] >= sc.pCone[b3 + 2] * rd;
+        const wq = i1w[i] * 4;
+        const run1 = (px - eP[wq]) * eP[wq + 2] + (py - eP[wq + 1]) * eP[wq + 3] > 1e-9;
+        for (let q = run0 ? q0 : qm; q < q1; q++) {
+          if (q === qm && !run1) break;
+          const m = rd + exMax - pS[q];
+          if (m <= 0) { if (q < qm) { q = qm - 1; continue; } break; }
+          const kx = px - pKx[q], ky = py - pKy[q], k2 = kx * kx + ky * ky;
+          if (k2 >= m * m) continue;
+          const c = pC[q];
+          if (dRx[c] < 0) continue;
+          const kd = Math.sqrt(k2);
+          const v = vFromExcess(mp, pS[q] + kd - rd);
+          if (v >= V_T2) continue;
+          const w = i1w[i], o = w * 4, nx = eP[o + 2], ny = eP[o + 3];
+          let g, hx, hy;
+          if (pKind[q] === 0) {
+            const rc = rxCrossAt(sc, c, px, py, bRx);
+            if (rc < 0) continue;
+            g = wallReflectance(mp, pCos[q]) * mp.leTab[pPre[q] + rc] * grazeFactor(mp, rxLegExcess(sc, c));
+            if (kIn > 0) g *= Math.exp(-kIn * (sc.pIn[q] + sc.rxIn[c]));
+            if (rec) { hx = sc.pHx[q]; hy = sc.pHy[q]; }
+          } else {
+            if ((w >> 2) === rxB) continue;
+            const den = kx * nx + ky * ny;
+            if (den <= 1e-12) continue;
+            const t = ((eP[o] - pKx[q]) * nx + (eP[o + 1] - pKy[q]) * ny) / den;
+            if (t <= 1e-9 || t >= 1) continue;
+            hx = pKx[q] + t * kx; hy = pKy[q] + t * ky;
+            const u = (hy - eP[o + 1]) * nx - (hx - eP[o]) * ny;
+            if (u < -1e-6 || u > sc.eLen[w] + 1e-6) continue;
+            if (segCross(sc, cX[c], cY[c], hx, hy, 0) < 0) continue;
+            const c2 = segCross(sc, hx, hy, px, py, bRx);
+            if (c2 < 0) continue;
+            g = wallReflectance(mp, den / kd) * mp.leTab[pPre[q] + c2];
+            if (kIn > 0) g *= Math.exp(-kIn * (sc.pIn[q] + _inLen));
+            g *= grazeFactor(mp, legMinExcess(sc, hx, hy, px, py, legMinExcess(sc, cX[c], cY[c], hx, hy, mp.exLit)));
+          }
+          g *= pathGain(mp, pS[q] + kd) * knifeEdgeFactor(v) * edgeTaper(v);
+          refl += g;
+          if (rec) {
+            rec.push(pKind[q] === 0
+              ? { type: 'reflected-diffracted', component: 'reflected', gain: g, v, points: (hx === cX[c] && hy === cY[c]) ? [[ax, ay], [hx, hy], [px, py]] : [[ax, ay], [hx, hy], [cX[c], cY[c]], [px, py]] }
+              : { type: 'diffracted-reflected', component: 'reflected', gain: g, v, points: [[ax, ay], [cX[c], cY[c]], [hx, hy], [px, py]] });
+          }
+        }
+      }
+    }
+
+    // ---- reflections off the inside faces of the building the Tx or the Rx is in
+    if (mp.inner && indoorEnds) {
+      for (let e = 0; e < 2; e++) {
+        const b = e ? rxB : txB;
+        if (b < 0 || (e && rxB === txB)) continue;
+        const txIn = b === txB, rxIn = b === rxB;
+        const bud1 = txIn ? 0 : 1 + (txB >= 0 ? 1 : 0), bud2 = rxIn ? 0 : 1 + (rxB >= 0 ? 1 : 0);
+        for (let w = b * 4, we = w + 4; w < we; w++) {
+          if (!sc.inOK[w]) continue;
+          const o = w * 4, nx = -eP[o + 2], ny = -eP[o + 3];     // normal pointing into the building
+          const ix = sc.inX[w], iy = sc.inY[w];
+          const rx = px - ix, ry = py - iy;
+          const den = rx * nx + ry * ny;
+          if (den <= 1e-12) continue;
+          const t = ((eP[o] - ix) * nx + (eP[o + 1] - iy) * ny) / den;
+          if (t <= 1e-9 || t >= 1) continue;
+          const hx = ix + t * rx, hy = iy + t * ry;
+          const u = (hx - eP[o]) * ny - (hy - eP[o + 1]) * nx;
+          if (u < -1e-6 || u > sc.eLen[w] + 1e-6) continue;
+          const c1 = segCross(sc, ax, ay, hx, hy, bud1);
+          if (c1 < 0) continue;
+          let li = _inLen;
+          const c2 = segCross(sc, hx, hy, px, py, bud2);
+          if (c2 < 0) continue;
+          li += _inLen;
+          const rd = Math.sqrt(rx * rx + ry * ry);
+          let g = pathGain(mp, rd) * wallReflectance(mp, den / rd) * lePow(mp, c1 + c2);
+          if (mp.kIn > 0 && li > 0) g *= Math.exp(-mp.kIn * li);
+          refl += g;
+          if (rec) rec.push({ type: 'reflected-inside', component: 'reflected', gain: g, order: 1, points: [[ax, ay], [hx, hy], [px, py]] });
+        }
+      }
     }
   }
   // ---- second-order wall reflections
@@ -1323,16 +1750,37 @@ function evalPoint(px, py, maxBounces, sc, mp, out) {
       if (u1 < -1e-6 || u1 > sc.eLen[w1] + 1e-6) continue;
       const c1 = segCross(sc, ax, ay, h1x, h1y, bTx);
       if (c1 < 0) continue;
+      let li = _inLen;
       if (segCross(sc, h1x, h1y, h2x, h2y, 0) < 0) continue;
       const c3 = segCross(sc, h2x, h2y, px, py, bRx);
       if (c3 < 0) continue;
+      li += _inLen;
       const rd = Math.sqrt(rx * rx + ry * ry);
-      refl += pathGain(mp, rd) * wallReflectance(mp, den2 / rd)
+      let g = pathGain(mp, rd) * wallReflectance(mp, den2 / rd)
             * wallReflectance(mp, den1 / Math.sqrt(qx * qx + qy * qy)) * mp.leTab[c1 + c3];
+      if (kIn > 0 && li > 0) g *= Math.exp(-kIn * li);
+      if (edge) {
+        // any corner one of the three legs just clears (wall ends included): lit side only
+        let best = legMinExcess(sc, ax, ay, h1x, h1y, mp.exLit);
+        best = legMinExcess(sc, h1x, h1y, h2x, h2y, best);
+        best = legMinExcess(sc, h2x, h2y, px, py, best);
+        g *= grazeFactor(mp, best);
+      }
+      refl += g;
+      if (rec) rec.push({ type: 'reflected', component: 'reflected', gain: g, order: 2, points: [[ax, ay], [h1x, h1y], [h2x, h2y], [px, py]] });
     }
   }
   out[C_REFLECTED] = refl;
   return d;
+}
+
+// Loss factor for a reflection off a wall whose top (height H) is near or below the ray.
+// a, b: plan distances Tx -> specular point -> Rx, rd = a + b.
+function wallTopFactor(mp, H, a, b, rd) {
+  const ht = mp.ht, hr = mp.hr, dh = ht - hr;
+  const ex = Math.sqrt(a * a + (H - ht) * (H - ht)) + Math.sqrt(b * b + (H - hr) * (H - hr)) - Math.sqrt(rd * rd + dh * dh);
+  const zh = ht - dh * (rd > 0 ? a / rd : 0);            // height of the ray at the wall
+  return knifeEdgeFactor(H >= zh ? -vFromExcess(mp, ex) : vFromExcess(mp, ex));
 }
 
 // Hot path: received power in dBm at (px, py). Never below FLOOR_DBM, never NaN.
@@ -1469,27 +1917,58 @@ function computeGainRows(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, y0
 //   dominant         name of the strongest component, or null
 //   indoors          receiver is inside a building
 //   blocked          the direct ray is blocked by a building other than the one(s) the ends are in
-function computeBreakdownAt(px, py, scene, mp, maxBounces) {
-  const o = new Float64Array(C_COUNT);
-  const d = evalPoint(px, py, maxBounces === undefined ? 2 : maxBounces, scene, mp, o);
+//   rays             per component: its strongest single path (see below), or null
+//   paths            the strongest paths overall, strongest first: at most BREAKDOWN_PATHS (5), or maxPaths if given
+//   pathCount        how many paths contribute in all
+// A path is { type, component, level_dBm, power_mW, share, length_m, points, ... }:
+//   points           polyline in world coordinates, Tx first, receiver last
+//   share            its fraction of the total received power
+//   type             'direct'                 points: Tx, [wall crossings of the end buildings], Rx
+//                    'direct-grazing'         same, plus corner: [x, y] (the corner that costs it power) and factor
+//                    'through'                points: Tx, every wall crossing in order, Rx; walls, indoor_m
+//                    'rooftop'                points: Tx, first roof edge met, last roof edge left, Rx (in plan);
+//                                             roofPoint: { x, y, height_m } of the equivalent knife edge, or null; v
+//                    'reflected'              order 1 or 2; points: Tx, specular point(s), Rx
+//                    'reflected-inside'       reflection off an inside face; points: Tx, specular point, Rx
+//                    'reflected-diffracted'   points: Tx, specular point, corner, Rx (Tx, wall end, Rx when the corner is the end of the wall); v
+//                    'diffracted-reflected'   points: Tx, corner, specular point, Rx; v
+//                    'diffracted'             points: Tx, corner, Rx
+//                    'double-diffracted'      points: Tx, corner, corner, Rx
+const BREAKDOWN_PATHS = 5;
+function computeBreakdownAt(px, py, scene, mp, maxBounces, maxPaths) {
+  const o = new Float64Array(C_COUNT), rec = [];
+  const d = evalPoint(px, py, maxBounces === undefined ? 2 : maxBounces, scene, mp, o, rec);
   const g = o[0] + o[1] + o[2] + o[3] + o[4];
   const dB = (x) => (x > 0 ? 10 * Math.log10(x * mp.link_mW) : null);
   const total = g > 0 ? Math.max(FLOOR_DBM, 10 * Math.log10(g * mp.link_mW)) : FLOOR_DBM;
   const dh = mp.ht - mp.hr;
   const d3 = Math.max(mp.dMin, Math.sqrt(d * d + dh * dh));
   const fs = 10 * Math.log10(mp.k4 / (d3 * d3) * mp.link_mW);
-  const components = {}, powers_mW = {};
+  const components = {}, powers_mW = {}, rays = {};
   let dominant = null, best = 0;
   for (let i = 0; i < C_COUNT; i++) {
     components[COMPONENT_NAMES[i]] = dB(o[i]);
     powers_mW[COMPONENT_NAMES[i]] = o[i] * mp.link_mW;
+    rays[COMPONENT_NAMES[i]] = null;
     if (o[i] > best) { best = o[i]; dominant = COMPONENT_NAMES[i]; }
   }
+  const paths = [];
+  for (const r of rec) {
+    if (!(r.gain > 0)) continue;
+    let len = 0;
+    for (let k = 1; k < r.points.length; k++) len += Math.hypot(r.points[k][0] - r.points[k - 1][0], r.points[k][1] - r.points[k - 1][1]);
+    const p = Object.assign({}, r, { level_dBm: dB(r.gain), power_mW: r.gain * mp.link_mW, share: g > 0 ? r.gain / g : 0, length_m: len });
+    delete p.gain;
+    paths.push(p);
+  }
+  paths.sort((a, b) => b.power_mW - a.power_mW);
+  for (const p of paths) if (rays[p.component] === null) rays[p.component] = p;
   return {
     total_dBm: total, freeSpace_dBm: fs, excessLoss_dB: fs - total, distance_m: d,
     components, powers_mW, dominant,
-    indoors: scene.nB > 0 && buildingAt(scene, px, py) >= 0,
+    indoors: scene.nB > 0 && buildingAt(scene, px, py, true) >= 0,
     blocked: o[C_DIRECT] === 0 && d > 1e-9,
+    rays, paths: paths.slice(0, maxPaths === undefined ? BREAKDOWN_PATHS : maxPaths), pathCount: paths.length,
   };
 }
 // ============================== END PROPAGATION MODEL ==============================
@@ -1549,6 +2028,20 @@ function setParams(patch) {
   liveUpdate();
 }
 function setParam(name, value) { setParams({ [name]: value }); }
+
+// Roof height of one building. height_m > 0 sets it; null, 0 or undefined puts the
+// building back on the default (params.buildingHeight_m). Recomputes the heatmap.
+function setBuildingHeight(index, height_m) {
+  const b = state.buildings[index];
+  if (!b) return false;
+  if (typeof height_m === 'number' && height_m > 0) b.height = height_m; else delete b.height;
+  if (rebuildSceneCache()) liveUpdate();
+  return true;
+}
+function getBuildingHeight(index) {
+  const b = state.buildings[index];
+  return b ? ((typeof b.height === 'number' && b.height > 0) ? b.height : params.buildingHeight_m) : null;
+}
 
 // Detailed breakdown at a world point (see computeBreakdownAt for the fields).
 // The last few results are kept: a pinned probe or a resting cursor is not
@@ -3759,7 +4252,7 @@ init();
 window._simState = state;
 // Model interface for the UI, tests and later agents
 window._simModel = {
-  params, setParam, setParams, breakdownAt: signalBreakdownAt,
+  params, setParam, setParams, breakdownAt: signalBreakdownAt, setBuildingHeight, getBuildingHeight,
   compiled: () => modelParams, scene: () => state.scene,
   MODEL_ASSUMPTIONS, MATERIALS, ENTRY_CLASSES, DEFAULT_PARAMS, FLOOR_DBM,
 };
