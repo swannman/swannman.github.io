@@ -2,26 +2,49 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>915 MHz Radio Wave Propagation Simulator</title>
 <style>
 /* ===== Reset & Base ===== */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0f; color: #ddd; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 13px; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none;
+  background: #0a0a0f; color: #ddd; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 13px;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ===== App Shell =====
+   Fixed to all four edges so it tracks the visible viewport on iOS Safari
+   (no 100vh, which is taller than the visible area when the toolbar shows). */
+#app { position: fixed; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+#mapWrap { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
 
 /* ===== Canvas ===== */
-#simCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+#simCanvas {
+  position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; cursor: crosshair;
+  touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
 
 /* ===== Floating Control Panel ===== */
 #controlPanel {
-  position: fixed; top: 12px; left: 12px;
+  position: absolute; top: 12px; left: 12px;
   background: rgba(20, 20, 30, 0.92); border: 1px solid #333; border-radius: 8px;
   padding: 14px 16px; width: 260px; z-index: 100;
   box-shadow: 0 4px 20px rgba(0,0,0,0.6);
-  user-select: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  touch-action: manipulation;
+  display: flex; flex-direction: column;
+  max-height: calc(100% - 24px); overflow-y: auto;
 }
-#controlPanel h2 { font-size: 15px; margin-bottom: 10px; color: #8cf; letter-spacing: 0.5px; }
+#controlPanel > * { flex: 0 0 auto; }
+#controlPanel h2 { font-size: 15px; margin-bottom: 10px; color: #8cf; letter-spacing: 0.5px; order: 0; }
 #controlPanel .section { margin-bottom: 12px; }
+#controlPanel .sec-tx { order: 1; }
+#controlPanel .sec-buildings { order: 2; }
+#controlPanel .sec-display { order: 3; }
+#controlPanel .sec-help { order: 4; font-size: 11px; color: #556; }
 #controlPanel .section-title { font-size: 11px; text-transform: uppercase; color: #667; margin-bottom: 6px; letter-spacing: 1px; }
 #controlPanel label { display: block; margin-bottom: 4px; color: #aaa; font-size: 12px; }
 #controlPanel input[type="range"] { width: 100%; accent-color: #4af; }
@@ -32,107 +55,168 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0f; c
 .btn {
   display: inline-block; padding: 6px 12px; margin: 3px 2px;
   background: #1a2a3a; border: 1px solid #334; border-radius: 4px;
-  color: #acd; cursor: pointer; font-size: 12px; transition: all 0.15s;
+  color: #acd; cursor: pointer; font-size: 12px; font-family: inherit; transition: all 0.15s;
+  -webkit-appearance: none; appearance: none; touch-action: manipulation;
 }
-.btn:hover { background: #253545; border-color: #4af; color: #fff; }
 .btn.active { background: #1a3a5a; border-color: #4af; color: #4af; }
 .btn.danger { border-color: #a44; color: #f88; }
-.btn.danger:hover { background: #3a1a1a; border-color: #f66; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+@media (hover: hover) {
+  .btn:hover:not(:disabled) { background: #253545; border-color: #4af; color: #fff; }
+  .btn.danger:hover:not(:disabled) { background: #3a1a1a; border-color: #f66; }
+}
+#btnTogglePanel { display: none; }
+#btnTogglePanel::after { content: ' \25B4'; }
+#btnTogglePanel[aria-expanded="true"]::after { content: ' \25BE'; }
+
+/* Help text: mouse wording by default, touch wording on touch devices */
+.help-touch { display: none; }
+@media (hover: none), (pointer: coarse) {
+  .help-touch { display: block; }
+  .help-mouse { display: none; }
+}
+html.touch-ui .help-touch { display: block; }
+html.touch-ui .help-mouse { display: none; }
+html.mouse-ui .help-touch { display: none; }
+html.mouse-ui .help-mouse { display: block; }
+
+/* ===== Map overlays (never intercept pointer input) ===== */
+#readout, #legend, #scaleBar, #statusBadge {
+  position: absolute; z-index: 50; pointer-events: none;
+  -webkit-user-select: none; user-select: none;
+}
 
 /* ===== Cursor Readout ===== */
 #readout {
-  position: fixed; bottom: 12px; left: 12px;
+  bottom: 12px; left: 12px;
   background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 8px 14px; z-index: 100; font-size: 12px; color: #aaa;
-  font-family: 'Consolas', 'Courier New', monospace;
+  padding: 8px 14px; font-size: 12px; color: #aaa;
+  font-family: 'Consolas', 'Menlo', 'Courier New', monospace;
 }
 #readout .val { color: #8cf; }
+#rdHint { display: none; color: #fc6; margin-top: 4px; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+#rdHint.show { display: block; }
 
 /* ===== Legend ===== */
 #legend {
-  position: fixed; bottom: 12px; right: 12px;
+  bottom: 12px; right: 12px;
   background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 10px 14px; z-index: 100;
+  padding: 10px 14px;
 }
 #legend .title { font-size: 11px; color: #667; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 1px; }
-#legendCanvas { border-radius: 3px; }
+#legendCanvas { border-radius: 3px; display: block; }
 #legend .labels { display: flex; justify-content: space-between; font-size: 10px; color: #888; margin-top: 3px; }
 
 /* ===== Scale Bar ===== */
 #scaleBar {
-  position: fixed; bottom: 55px; right: 12px;
+  bottom: 92px; right: 12px;
   background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 6px 14px; z-index: 100; text-align: center;
+  padding: 6px 14px; text-align: center;
 }
 #scaleBar .bar { height: 3px; background: #888; border-radius: 2px; margin-bottom: 3px; }
 #scaleBar .label { font-size: 10px; color: #888; }
 
 /* ===== Status indicator ===== */
 #statusBadge {
-  position: fixed; top: 12px; right: 12px;
+  top: 12px; right: 12px;
   background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 6px 12px; z-index: 100; font-size: 11px; color: #888;
+  padding: 6px 12px; font-size: 11px; color: #888;
 }
 #statusBadge .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 #statusBadge .dot.computing { background: #fa4; animation: pulse 0.8s infinite alternate; }
 #statusBadge .dot.ready { background: #4a4; }
 @keyframes pulse { from { opacity: 0.4; } to { opacity: 1; } }
+
+/* ===== Phone layout =====
+   Portrait / narrow: map on top, controls in a collapsible sheet below it.
+   Short landscape: controls in a scrolling column beside the map. */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  #app { display: flex; flex-direction: column; }
+  #mapWrap { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
+  #controlPanel {
+    position: relative; top: auto; left: auto; width: auto; flex: 0 0 auto;
+    max-height: 62%; -webkit-overflow-scrolling: touch;
+    border-radius: 12px 12px 0 0; border-width: 1px 0 0 0;
+    box-shadow: 0 -4px 20px rgba(0,0,0,0.5);
+    padding: 8px 12px 8px 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  #controlPanel h2 { margin-top: 6px; }
+  #controlPanel .sec-buildings { order: -1; margin-bottom: 0; }
+  #controlPanel.expanded .sec-buildings { margin-bottom: 10px; }
+  #controlPanel .sec-buildings .section-title { display: none; }
+  #controlPanel:not(.expanded) h2,
+  #controlPanel:not(.expanded) .collapsible { display: none; }
+  #controlPanel .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  #controlPanel .btn { flex: 1 1 auto; min-height: 44px; margin: 0; padding: 6px 10px; font-size: 14px; white-space: nowrap; border-radius: 6px; }
+  #btnTogglePanel { display: inline-block; }
+  #controlPanel label { font-size: 13px; margin-bottom: 0; }
+  #controlPanel .section-title { font-size: 12px; }
+  #controlPanel .slider-row { min-height: 44px; }
+  #controlPanel .slider-row span { font-size: 13px; min-width: 62px; }
+  #controlPanel input[type="range"] { min-height: 32px; }
+  #controlPanel .sec-help { font-size: 12.5px; line-height: 1.5; color: #778; margin-bottom: 4px; }
+
+  #readout {
+    top: 8px; bottom: auto; left: 8px; padding: 6px 10px;
+    top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left));
+    max-width: calc(100% - 16px);
+  }
+  #statusBadge {
+    top: auto; right: auto; bottom: 8px; left: 8px;
+    left: max(8px, env(safe-area-inset-left));
+  }
+  #legend { bottom: 8px; right: 8px; right: max(8px, env(safe-area-inset-right)); padding: 6px 10px; }
+  #legend .title { display: none; }
+  #legend .labels { font-size: 11px; }
+  #scaleBar { bottom: 58px; right: 8px; right: max(8px, env(safe-area-inset-right)); padding: 5px 10px; }
+  #scaleBar .label { font-size: 11px; }
+}
+@media (max-width: 359px) {
+  #statusText { display: none; }
+  #statusBadge .dot { margin-right: 0; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #app { flex-direction: row; }
+  #controlPanel {
+    order: -1; width: 244px; width: calc(232px + max(12px, env(safe-area-inset-left)));
+    max-height: none; height: 100%;
+    border-radius: 0; border-width: 0 1px 0 0; box-shadow: 4px 0 20px rgba(0,0,0,0.5);
+    padding: 8px 12px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  #controlPanel:not(.expanded) h2 { display: block; }
+  #controlPanel:not(.expanded) .collapsible { display: block; }
+  #controlPanel h2 { margin-top: 0; }
+  #controlPanel .sec-buildings, #controlPanel.expanded .sec-buildings { order: 2; margin-bottom: 12px; }
+  #controlPanel .sec-buildings .section-title { display: block; }
+  #controlPanel .btn { padding: 6px 6px; font-size: 13px; }
+  #btnTogglePanel { display: none; }
+  #controlPanel .slider-row { min-height: 40px; }
+  #readout { left: 8px; }
+  #statusBadge { left: 8px; }
+}
 </style>
 </head>
 <body>
 
+<div id="app">
+
+<div id="mapWrap">
 <canvas id="simCanvas"></canvas>
-
-<!-- Control Panel -->
-<div id="controlPanel">
-  <h2>915 MHz Propagation</h2>
-
-  <div class="section">
-    <div class="section-title">Transmitter</div>
-    <label>Tx Power</label>
-    <div class="slider-row">
-      <input type="range" id="txPower" min="-10" max="40" value="20" step="1">
-      <span id="txPowerVal">20 dBm</span>
-    </div>
-  </div>
-
-  <div class="section">
-    <div class="section-title">Buildings</div>
-    <button class="btn" id="btnAddBuilding">+ Add Building</button>
-    <button class="btn danger" id="btnDeleteBuilding">Delete Selected</button>
-  </div>
-
-  <div class="section">
-    <div class="section-title">Display</div>
-    <label>Heatmap Opacity</label>
-    <div class="slider-row">
-      <input type="range" id="heatOpacity" min="0" max="100" value="75" step="1">
-      <span id="heatOpacityVal">75%</span>
-    </div>
-    <label>Signal Range (dBm)</label>
-    <div class="slider-row">
-      <input type="range" id="sigMin" min="-120" max="-40" value="-100" step="5">
-      <span id="sigMinVal">-100</span>
-    </div>
-    <div class="slider-row">
-      <input type="range" id="sigMax" min="-60" max="20" value="-20" step="5">
-      <span id="sigMaxVal">-20</span>
-    </div>
-  </div>
-
-  <div class="section" style="font-size:11px; color:#556;">
-    Pan: drag empty space &bull; Zoom: scroll<br>
-    Click building to select, drag to move<br>
-    Drag edges to resize &bull; Drag <span style="color:#fa0">&#9675;</span> to rotate<br>
-    Delete / Escape to deselect
-  </div>
-</div>
 
 <!-- Cursor Readout -->
 <div id="readout">
+  <div>
   X: <span class="val" id="rdX">-</span> m &nbsp;
   Y: <span class="val" id="rdY">-</span> m &nbsp;
   Signal: <span class="val" id="rdSig">-</span> dBm
+  </div>
+  <div id="rdHint"></div>
 </div>
 
 <!-- Legend -->
@@ -153,6 +237,67 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0f; c
   <span class="dot ready" id="statusDot"></span>
   <span id="statusText">Ready</span>
 </div>
+</div>
+
+<!-- Control Panel (floating card on desktop, bottom sheet / side column on phones) -->
+<div id="controlPanel">
+  <h2>915 MHz Propagation</h2>
+
+  <div class="section sec-buildings">
+    <div class="section-title">Buildings</div>
+    <div class="btn-row">
+      <button type="button" class="btn" id="btnAddBuilding">+ Add Building</button>
+      <button type="button" class="btn danger" id="btnDeleteBuilding">Delete Selected</button>
+      <button type="button" class="btn" id="btnTogglePanel" aria-expanded="false">Controls</button>
+    </div>
+  </div>
+
+  <div class="section sec-tx collapsible">
+    <div class="section-title">Transmitter</div>
+    <label for="txPower">Tx Power</label>
+    <div class="slider-row">
+      <input type="range" id="txPower" min="-10" max="40" value="20" step="1">
+      <span id="txPowerVal">20 dBm</span>
+    </div>
+  </div>
+
+  <div class="section sec-display collapsible">
+    <div class="section-title">Display</div>
+    <label for="heatOpacity">Heatmap Opacity</label>
+    <div class="slider-row">
+      <input type="range" id="heatOpacity" min="0" max="100" value="75" step="1">
+      <span id="heatOpacityVal">75%</span>
+    </div>
+    <label for="sigMin">Signal Range (dBm)</label>
+    <div class="slider-row">
+      <input type="range" id="sigMin" min="-120" max="-40" value="-100" step="5" aria-label="Signal range minimum (dBm)">
+      <span id="sigMinVal">-100</span>
+    </div>
+    <div class="slider-row">
+      <input type="range" id="sigMax" min="-60" max="20" value="-20" step="5" aria-label="Signal range maximum (dBm)">
+      <span id="sigMaxVal">-20</span>
+    </div>
+  </div>
+
+  <div class="section sec-help collapsible">
+    <div class="help-mouse">
+      Pan: drag empty space &bull; Zoom: scroll<br>
+      Click building to select, drag to move<br>
+      Drag edges to resize &bull; Drag <span style="color:#fa0">&#9675;</span> to rotate<br>
+      Drag the red TX dot to move the transmitter<br>
+      Delete key removes selected &bull; Escape to deselect
+    </div>
+    <div class="help-touch">
+      Pan: drag with one finger &bull; Zoom: pinch with two<br>
+      Tap a building to select it, then drag it to move<br>
+      Drag its edges or corners to resize &bull; Drag <span style="color:#fa0">&#9675;</span> to rotate<br>
+      Drag the red TX dot to move the transmitter<br>
+      Tap empty space to deselect and drop a signal probe; drag the probe to read the signal anywhere
+    </div>
+  </div>
+</div>
+
+</div>
 
 <script>
 // ============================================================================
@@ -170,7 +315,7 @@ const FSPL_CONST = 20 * Math.log10(4 * Math.PI / WAVELENGTH);
 const REFLECTION_COEFF = 0.7;
 const REFL_COEFF_SQ = REFLECTION_COEFF * REFLECTION_COEFF;
 const MIN_BUILDING_SIZE = 2;
-const EDGE_GRAB_PX = 7;
+const EDGE_GRAB_PX = 7;           // mouse sizes; touch sizes are in the Input Sizing section
 const ROT_HANDLE_OFFSET_PX = 22; // pixels above building for rotation handle
 const ROT_HANDLE_RADIUS = 6;
 
@@ -197,6 +342,10 @@ const scaleBarBar = document.getElementById('scaleBarBar');
 const scaleBarLabel = document.getElementById('scaleBarLabel');
 const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
+const mapWrap = document.getElementById('mapWrap');
+const controlPanel = document.getElementById('controlPanel');
+const btnToggle = document.getElementById('btnTogglePanel');
+const rdHint = document.getElementById('rdHint');
 
 // ===== Application State =====
 const state = {
@@ -207,6 +356,9 @@ const state = {
   buildings: [],
   selectedBuilding: -1,
   mode: 'idle',
+  adding: false,            // waiting for a tap / click to place a new building
+  probe: null,              // {x, y} world position of the dropped signal probe (touch)
+  readoutPt: null,          // {x, y} world position shown in the readout
   dragStartScreenX: 0, dragStartScreenY: 0,
   dragStartWorldX: 0, dragStartWorldY: 0,
   dragBuildingOffsetX: 0, dragBuildingOffsetY: 0,
@@ -219,24 +371,53 @@ const state = {
   computeState: null, computeTimer: null, idleTimer: null,
 };
 
+// ===== Input Sizing (finger vs mouse) =====
+// Hit areas and handles grow for touch input; mouse sizes are unchanged.
+let coarseInput = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+function edgeSlop()   { return coarseInput ? 20 : EDGE_GRAB_PX; }
+function edgeInner()  { return coarseInput ? 12 : EDGE_GRAB_PX; }
+function rotOffset()  { return coarseInput ? 36 : ROT_HANDLE_OFFSET_PX; }
+function rotRadius()  { return coarseInput ? 10 : ROT_HANDLE_RADIUS; }
+function rotHitR()    { return coarseInput ? 24 : ROT_HANDLE_RADIUS + 4; }
+function antennaHitR(){ return coarseInput ? 24 : 12; }
+function handleSize() { return coarseInput ? 6 : 4; }
+
 // ===== Canvas Sizing =====
+// viewW / viewH are the canvas size in CSS pixels. The backing store is scaled
+// by devicePixelRatio and all drawing happens in CSS pixel units.
+let viewW = 300, viewH = 150, dpr = 1;
 function resizeCanvas() {
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
+  const box = mapWrap.getBoundingClientRect();   // fractional CSS px are possible
+  const w = box.width, h = box.height;
+  if (w < 2 || h < 2) return;
+  const newDpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (w === viewW && h === viewH && newDpr === dpr && canvas.width === Math.round(w * dpr)) return;
+  viewW = w; viewH = h; dpr = newDpr;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
   state.heatmapDirty = true;
+  render();               // repaint right away (resizing clears the canvas)
   scheduleCompute('draft');
 }
 window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
+window.addEventListener('orientationchange', () => { setTimeout(resizeCanvas, 60); setTimeout(resizeCanvas, 400); });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resizeCanvas);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => resizeCanvas()).observe(mapWrap);
 
-// ===== Coordinate Transforms =====
+// ===== Coordinate Transforms (screen = CSS pixels relative to the canvas) =====
 function worldToScreen(wx, wy) {
-  const cx = canvas.width / 2, cy = canvas.height / 2;
+  const cx = viewW / 2, cy = viewH / 2;
   return [cx + (wx - state.viewX) * state.zoom, cy - (wy - state.viewY) * state.zoom];
 }
 function screenToWorld(sx, sy) {
-  const cx = canvas.width / 2, cy = canvas.height / 2;
+  const cx = viewW / 2, cy = viewH / 2;
   return [state.viewX + (sx - cx) / state.zoom, state.viewY - (sy - cy) / state.zoom];
+}
+// Pointer event -> canvas CSS pixel coordinates
+function eventPos(e) {
+  const r = canvas.getBoundingClientRect();
+  const kx = r.width > 0 ? viewW / r.width : 1, ky = r.height > 0 ? viewH / r.height : 1;
+  return [(e.clientX - r.left) * kx, (e.clientY - r.top) * ky];
 }
 
 // ===== Building Geometry Helpers =====
@@ -307,11 +488,13 @@ function lineSegIntersect(ox, oy, dx, dy, sx1, sy1, sx2, sy2) {
 function buildScene(buildings, antennaX, antennaY) {
   const walls = [];
   const corners = [];
+  const polys = [];   // per-building corner lists, cached for point-in-building tests
 
   for (const b of buildings) {
     const bWalls = getBuildingWalls(b);
     for (const w of bWalls) walls.push(w);
     const bCorners = getBuildingCorners(b);
+    polys.push(bCorners);
     for (const c of bCorners) corners.push({ x: c[0], y: c[1] });
   }
 
@@ -332,7 +515,7 @@ function buildScene(buildings, antennaX, antennaY) {
     }
   }
 
-  return { buildings, wallSegments: walls, imageSources1: img1, imageSources2: img2, buildingCorners: corners, antennaX, antennaY };
+  return { buildings, buildingPolys: polys, wallSegments: walls, imageSources1: img1, imageSources2: img2, buildingCorners: corners, antennaX, antennaY };
 }
 
 function rebuildSceneCache() {
@@ -358,6 +541,11 @@ function raySegIntersect(ox, oy, dx, dy, seg) {
 
 // ===== Physics: Point inside any building =====
 function pointInBuilding(px, py, scene) {
+  if (scene && scene.buildingPolys) {
+    const polys = scene.buildingPolys;
+    for (let i = 0; i < polys.length; i++) if (pointInConvexPoly(px, py, polys[i])) return true;
+    return false;
+  }
   const buildings = scene ? scene.buildings : state.buildings;
   for (const b of buildings) {
     if (pointInConvexPoly(px, py, getBuildingCorners(b))) return true;
@@ -562,14 +750,22 @@ function recolorizeHeatmap() {
 
 // ===== Heatmap Computation =====
 function getViewBounds() {
-  const [wx1, wy1] = screenToWorld(0, canvas.height);
-  const [wx2, wy2] = screenToWorld(canvas.width, 0);
+  const [wx1, wy1] = screenToWorld(0, viewH);
+  const [wx2, wy2] = screenToWorld(viewW, 0);
   const pad = 5 / state.zoom;
   return { x: wx1 - pad, y: wy1 - pad, w: (wx2 - wx1) + 2 * pad, h: (wy2 - wy1) + 2 * pad };
 }
 
-function startHeatmapCompute(quality) {
+function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
+  state.heatmapSignalGrid = signalGrid;
+  state.heatmapGridW = gridW;
+  state.heatmapGridH = gridH;
+  state.heatmapWorldBounds = bounds;
+  state.heatmapQuality = quality;
+  state.heatmapImage = colorizeSignalGrid(signalGrid, gridW, gridH, state.heatOpacity, state.sigMin, state.sigMax);
+}
 
+function startHeatmapCompute(quality) {
   const bounds = getViewBounds();
   let gridW, gridH, maxBounces;
   if (quality === 'draft') {
@@ -583,43 +779,32 @@ function startHeatmapCompute(quality) {
     gridW = Math.min(500, Math.max(80, Math.round(gridH * aspect)));
     maxBounces = 2;
   }
-  const offscreen = document.createElement('canvas');
-  offscreen.width = gridW; offscreen.height = gridH;
-  const offCtx = offscreen.getContext('2d');
-  const imgData = offCtx.createImageData(gridW, gridH);
   const signalGrid = new Float32Array(gridW * gridH);
-  state.computeState = { quality, bounds, gridW, gridH, maxBounces, offscreen, offCtx, imgData, signalGrid, currentCell: 0, totalCells: gridW * gridH };
+  const cs = { quality, bounds, gridW, gridH, maxBounces, signalGrid, currentCell: 0, totalCells: gridW * gridH };
+  state.computeState = cs;
   setStatus('computing');
-  requestAnimationFrame(processHeatmapChunk);
+  requestAnimationFrame(() => processHeatmapChunk(cs));
 }
 
-function processHeatmapChunk() {
-
-  const cs = state.computeState;
-  if (!cs) return;
-  const cellsPerFrame = cs.quality === 'draft' ? 8000 : 4000;
-  const end = Math.min(cs.currentCell + cellsPerFrame, cs.totalCells);
-  const data = cs.imgData.data;
-  const alpha = state.heatOpacity;
-  for (let i = cs.currentCell; i < end; i++) {
-    const gx = i % cs.gridW, gy = Math.floor(i / cs.gridW);
-    const wx = cs.bounds.x + (gx + 0.5) / cs.gridW * cs.bounds.w;
-    const wy = cs.bounds.y + cs.bounds.h - (gy + 0.5) / cs.gridH * cs.bounds.h;
-    const sig = computeSignalAt(wx, wy, cs.maxBounces, state.scene, state.txPower_dBm);
-    cs.signalGrid[i] = sig;
-    const [r, g, b, a] = signalToColor(sig, alpha);
-    const idx = i * 4;
-    data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = a;
+// Works through the grid in time-boxed slices so the page stays responsive on
+// slow devices. The previous heatmap stays on screen until this one is complete.
+const CHUNK_BUDGET_MS = 12;
+function processHeatmapChunk(cs) {
+  if (state.computeState !== cs) return; // superseded
+  const t0 = performance.now();
+  const gridW = cs.gridW, gridH = cs.gridH, bounds = cs.bounds, total = cs.totalCells;
+  let i = cs.currentCell;
+  while (i < total) {
+    const gx = i % gridW, gy = (i / gridW) | 0;
+    const wx = bounds.x + (gx + 0.5) / gridW * bounds.w;
+    const wy = bounds.y + bounds.h - (gy + 0.5) / gridH * bounds.h;
+    cs.signalGrid[i] = computeSignalAt(wx, wy, cs.maxBounces, state.scene, state.txPower_dBm);
+    i++;
+    if ((i & 63) === 0 && performance.now() - t0 > CHUNK_BUDGET_MS) break;
   }
-  cs.currentCell = end;
-  if (cs.currentCell >= cs.totalCells) {
-    cs.offCtx.putImageData(cs.imgData, 0, 0);
-    state.heatmapImage = cs.offscreen;
-    state.heatmapWorldBounds = cs.bounds;
-    state.heatmapQuality = cs.quality;
-    state.heatmapSignalGrid = cs.signalGrid;
-    state.heatmapGridW = cs.gridW;
-    state.heatmapGridH = cs.gridH;
+  cs.currentCell = i;
+  if (i >= total) {
+    installHeatmap(cs.signalGrid, gridW, gridH, bounds, cs.quality);
     state.computeState = null;
     state.heatmapDirty = false;
     setStatus('ready');
@@ -629,27 +814,67 @@ function processHeatmapChunk() {
       state.idleTimer = setTimeout(() => { rebuildSceneCache(); startHeatmapCompute('full'); }, 300);
     }
   } else {
-    cs.offCtx.putImageData(cs.imgData, 0, 0);
-    state.heatmapImage = cs.offscreen;
-    state.heatmapWorldBounds = cs.bounds;
-    requestRender();
-    requestAnimationFrame(processHeatmapChunk);
+    requestAnimationFrame(() => processHeatmapChunk(cs));
   }
 }
 
 function scheduleCompute(quality) {
   state.computeState = null;
   clearTimeout(state.idleTimer);
+  clearTimeout(settleTimer);
+  liveRequested = false;
 
   rebuildSceneCache();
   if (quality === 'draft') startHeatmapCompute('draft');
   else { state.idleTimer = setTimeout(() => { rebuildSceneCache(); startHeatmapCompute('full'); }, 300); }
 }
 
+// ===== Live (in-gesture) heatmap =====
+// While something is being dragged, pinched or scrolled, a coarse first-order
+// heatmap is computed synchronously once per frame. Its cell count adapts to
+// the device so a frame stays cheap. When input settles, the normal
+// draft -> full passes run.
+let liveCells = 3000, liveRequested = false, settleTimer = null;
+const LIVE_BUDGET_MS = 10, LIVE_MIN_CELLS = 900, LIVE_MAX_CELLS = 9000;
+
+function computeLive() {
+  const t0 = performance.now();
+  rebuildSceneCache();
+  const bounds = getViewBounds();
+  const aspect = bounds.w / bounds.h;
+  const gridH = Math.max(8, Math.round(Math.sqrt(liveCells / aspect)));
+  const gridW = Math.max(8, Math.round(gridH * aspect));
+  const grid = new Float32Array(gridW * gridH);
+  const scene = state.scene, tx = state.txPower_dBm;
+  let i = 0;
+  for (let gy = 0; gy < gridH; gy++) {
+    const wy = bounds.y + bounds.h - (gy + 0.5) / gridH * bounds.h;
+    for (let gx = 0; gx < gridW; gx++) {
+      grid[i++] = computeSignalAt(bounds.x + (gx + 0.5) / gridW * bounds.w, wy, 1, scene, tx);
+    }
+  }
+  installHeatmap(grid, gridW, gridH, bounds, 'live');
+  const dt = Math.max(0.5, performance.now() - t0);
+  const target = liveCells * LIVE_BUDGET_MS / dt;
+  liveCells = Math.max(LIVE_MIN_CELLS, Math.min(LIVE_MAX_CELLS, 0.6 * liveCells + 0.4 * target));
+}
+
+// Call whenever the view or the scene changes during continuous input.
+function liveUpdate() {
+  state.computeState = null;
+  clearTimeout(state.idleTimer);
+  clearTimeout(settleTimer);
+  liveRequested = true;
+  setStatus('computing');
+  requestRender();
+  settleTimer = setTimeout(() => scheduleCompute('draft'), 250);
+}
+
 function setStatus(s) {
   if (s === 'computing') { statusDot.className = 'dot computing'; statusText.textContent = 'Computing...'; }
   else { statusDot.className = 'dot ready'; statusText.textContent = state.heatmapQuality === 'full' ? 'Ready (Full)' : 'Ready (Draft)'; }
 }
+
 
 // ===== Rendering =====
 let renderRequested = false;
@@ -659,31 +884,36 @@ function requestRender() {
 
 function render() {
   renderRequested = false;
+  if (liveRequested) { liveRequested = false; computeLive(); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0a0a12';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, viewW, viewH);
   drawGrid();
   drawHeatmap();
   drawBuildings();
   drawAntenna();
+  drawProbe();
   updateScaleBar();
+  updateReadout();
+  updateUI();
 }
 
 function drawGrid() {
-  const [wx1, wy1] = screenToWorld(0, canvas.height);
-  const [wx2, wy2] = screenToWorld(canvas.width, 0);
+  const [wx1, wy1] = screenToWorld(0, viewH);
+  const [wx2, wy2] = screenToWorld(viewW, 0);
   let spacing = 1;
   const ppm = state.zoom;
   if (ppm < 2) spacing = 50; else if (ppm < 5) spacing = 20; else if (ppm < 10) spacing = 10;
   else if (ppm < 25) spacing = 5; else if (ppm < 50) spacing = 2;
   ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1; ctx.beginPath();
   const startX = Math.floor(wx1 / spacing) * spacing, startY = Math.floor(wy1 / spacing) * spacing;
-  for (let wx = startX; wx <= wx2; wx += spacing) { const [sx] = worldToScreen(wx, 0); ctx.moveTo(Math.round(sx)+0.5, 0); ctx.lineTo(Math.round(sx)+0.5, canvas.height); }
-  for (let wy = startY; wy <= wy2; wy += spacing) { const [,sy] = worldToScreen(0, wy); ctx.moveTo(0, Math.round(sy)+0.5); ctx.lineTo(canvas.width, Math.round(sy)+0.5); }
+  for (let wx = startX; wx <= wx2; wx += spacing) { const [sx] = worldToScreen(wx, 0); ctx.moveTo(Math.round(sx)+0.5, 0); ctx.lineTo(Math.round(sx)+0.5, viewH); }
+  for (let wy = startY; wy <= wy2; wy += spacing) { const [,sy] = worldToScreen(0, wy); ctx.moveTo(0, Math.round(sy)+0.5); ctx.lineTo(viewW, Math.round(sy)+0.5); }
   ctx.stroke();
   ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 1; ctx.beginPath();
   const [ox, oy] = worldToScreen(0, 0);
-  ctx.moveTo(Math.round(ox)+0.5, 0); ctx.lineTo(Math.round(ox)+0.5, canvas.height);
-  ctx.moveTo(0, Math.round(oy)+0.5); ctx.lineTo(canvas.width, Math.round(oy)+0.5);
+  ctx.moveTo(Math.round(ox)+0.5, 0); ctx.lineTo(Math.round(ox)+0.5, viewH);
+  ctx.moveTo(0, Math.round(oy)+0.5); ctx.lineTo(viewW, Math.round(oy)+0.5);
   ctx.stroke();
 }
 
@@ -724,7 +954,7 @@ function drawBuildings() {
 
     // Resize handles
     if (selected) {
-      const hs = 4;
+      const hs = handleSize();
       ctx.fillStyle = '#4af';
       const corners = [[-sw/2,-sh/2],[sw/2,-sh/2],[sw/2,sh/2],[-sw/2,sh/2]];
       for (const [hx,hy] of corners) ctx.fillRect(hx-hs, hy-hs, hs*2, hs*2);
@@ -749,11 +979,11 @@ function drawBuildings() {
       const upLen = Math.sqrt(upDirSx * upDirSx + upDirSy * upDirSy);
       let handleSx, handleSy;
       if (upLen > 1) {
-        handleSx = topSx + (upDirSx / upLen) * ROT_HANDLE_OFFSET_PX;
-        handleSy = topSy + (upDirSy / upLen) * ROT_HANDLE_OFFSET_PX;
+        handleSx = topSx + (upDirSx / upLen) * rotOffset();
+        handleSy = topSy + (upDirSy / upLen) * rotOffset();
       } else {
         handleSx = topSx;
-        handleSy = topSy - ROT_HANDLE_OFFSET_PX;
+        handleSy = topSy - rotOffset();
       }
 
       // Stem line
@@ -766,7 +996,7 @@ function drawBuildings() {
 
       // Handle circle
       ctx.beginPath();
-      ctx.arc(handleSx, handleSy, ROT_HANDLE_RADIUS, 0, Math.PI * 2);
+      ctx.arc(handleSx, handleSy, rotRadius(), 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 170, 0, 0.9)';
       ctx.fill();
       ctx.strokeStyle = '#fff';
@@ -775,7 +1005,7 @@ function drawBuildings() {
 
       // Small rotate icon (arc arrow)
       ctx.beginPath();
-      ctx.arc(handleSx, handleSy, 3.5, -0.5, Math.PI * 1.2);
+      ctx.arc(handleSx, handleSy, rotRadius() * 0.58, -0.5, Math.PI * 1.2);
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 1.2;
       ctx.stroke();
@@ -835,8 +1065,8 @@ function getRotationHandlePos(b) {
   const [topSx, topSy] = worldToScreen(topWx, topWy);
   const upDirSx = topSx - scx, upDirSy = topSy - scy;
   const upLen = Math.sqrt(upDirSx * upDirSx + upDirSy * upDirSy);
-  if (upLen > 1) return [topSx + (upDirSx / upLen) * ROT_HANDLE_OFFSET_PX, topSy + (upDirSy / upLen) * ROT_HANDLE_OFFSET_PX];
-  return [topSx, topSy - ROT_HANDLE_OFFSET_PX];
+  if (upLen > 1) return [topSx + (upDirSx / upLen) * rotOffset(), topSy + (upDirSy / upLen) * rotOffset()];
+  return [topSx, topSy - rotOffset()];
 }
 
 // Transform screen point to building-local screen coordinates (unrotated)
@@ -857,21 +1087,24 @@ function hitTestBuildingEdge(bIdx, sx, sy) {
   const sw = b.w * state.zoom, sh = b.h * state.zoom;
   const hw = sw / 2, hh = sh / 2;
 
-  const nearLeft   = Math.abs(lx - (-hw)) <= EDGE_GRAB_PX;
-  const nearRight  = Math.abs(lx - hw) <= EDGE_GRAB_PX;
-  const nearTop    = Math.abs(ly - (-hh)) <= EDGE_GRAB_PX;
-  const nearBottom = Math.abs(ly - hh) <= EDGE_GRAB_PX;
-  const inX = lx >= -hw - EDGE_GRAB_PX && lx <= hw + EDGE_GRAB_PX;
-  const inY = ly >= -hh - EDGE_GRAB_PX && ly <= hh + EDGE_GRAB_PX;
+  // Grab zone: `out` px outside each edge, `inX` / `inY` px inside it. The inner
+  // zone is capped so the middle of a small building can still be dragged.
+  const out = edgeSlop();
+  const inX = Math.min(edgeInner(), hw * 0.5), inY = Math.min(edgeInner(), hh * 0.5);
+  if (lx < -hw - out || lx > hw + out || ly < -hh - out || ly > hh + out) return null;
+  const nearLeft   = lx <= -hw + inX;
+  const nearRight  = lx >= hw - inX;
+  const nearTop    = ly <= -hh + inY;
+  const nearBottom = ly >= hh - inY;
 
   if (nearLeft && nearTop) return 'tl';
   if (nearRight && nearTop) return 'tr';
   if (nearLeft && nearBottom) return 'bl';
   if (nearRight && nearBottom) return 'br';
-  if (nearLeft && inY) return 'left';
-  if (nearRight && inY) return 'right';
-  if (nearTop && inX) return 'top';
-  if (nearBottom && inX) return 'bottom';
+  if (nearLeft) return 'left';
+  if (nearRight) return 'right';
+  if (nearTop) return 'top';
+  if (nearBottom) return 'bottom';
   return null;
 }
 
@@ -890,49 +1123,132 @@ function edgeToCursor(edge) {
   return map[edge] || null;
 }
 
-// ===== Interaction: Mouse Events =====
-let mouseWorldX = 0, mouseWorldY = 0;
+// ===== Readout / Probe =====
+// The readout shows the signal at state.readoutPt: the mouse position on
+// desktop, the finger position while dragging, or the dropped probe on touch.
+function setReadoutPoint(wx, wy) {
+  if (!state.readoutPt) state.readoutPt = { x: wx, y: wy };
+  else { state.readoutPt.x = wx; state.readoutPt.y = wy; }
+  updateReadout();
+}
 
-canvas.addEventListener('mousedown', (e) => {
-  const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+function signalAtPoint(wx, wy) {
+  if (!state.scene) rebuildSceneCache();
+  return computeSignalAt(wx, wy, 2, state.scene, state.txPower_dBm);
+}
 
-  // Check antenna click
+function updateReadout() {
+  const p = state.readoutPt;
+  if (!p) return;
+  const sig = signalAtPoint(p.x, p.y);
+  const tx = p.x.toFixed(1), ty = p.y.toFixed(1), ts = sig > -200 ? sig.toFixed(1) : 'N/A';
+  if (rdX.textContent !== tx) rdX.textContent = tx;
+  if (rdY.textContent !== ty) rdY.textContent = ty;
+  if (rdSig.textContent !== ts) rdSig.textContent = ts;
+}
+
+function drawProbe() {
+  const p = state.probe;
+  if (!p) return;
+  const [sx, sy] = worldToScreen(p.x, p.y);
+  if (sx < -40 || sy < -40 || sx > viewW + 40 || sy > viewH + 40) return;
+  const sig = signalAtPoint(p.x, p.y);
+  const label = sig > -200 ? sig.toFixed(1) + ' dBm' : 'N/A';
+  ctx.save();
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff';
+  ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+  ctx.moveTo(sx - 13, sy); ctx.lineTo(sx - 4, sy); ctx.moveTo(sx + 4, sy); ctx.lineTo(sx + 13, sy);
+  ctx.moveTo(sx, sy - 13); ctx.lineTo(sx, sy - 4); ctx.moveTo(sx, sy + 4); ctx.lineTo(sx, sy + 13);
+  ctx.stroke();
+  ctx.font = 'bold 12px Consolas, Menlo, monospace'; ctx.textAlign = 'center';
+  const tw = ctx.measureText(label).width + 12;
+  let lx = Math.max(tw / 2 + 4, Math.min(viewW - tw / 2 - 4, sx));
+  let ly = sy - 30; if (ly < 6) ly = sy + 18;
+  ctx.fillStyle = 'rgba(20,20,30,0.9)'; ctx.fillRect(lx - tw / 2, ly, tw, 18);
+  ctx.strokeStyle = '#8cf'; ctx.lineWidth = 1; ctx.strokeRect(lx - tw / 2 + 0.5, ly + 0.5, tw - 1, 17);
+  ctx.fillStyle = '#8cf'; ctx.fillText(label, lx, ly + 13);
+  ctx.restore();
+}
+
+// ===== UI state that follows the simulation state =====
+function setAddMode(on) {
+  state.adding = !!on;
+  if (state.mode === 'idle' || state.mode === 'addBuilding') state.mode = on ? 'addBuilding' : 'idle';
+  canvas.style.cursor = on ? 'copy' : 'crosshair';
+  requestRender();
+}
+
+function updateUI() {
+  const hasSel = state.selectedBuilding >= 0;
+  if (btnDelete.disabled !== !hasSel) btnDelete.disabled = !hasSel;
+  btnAdd.classList.toggle('active', !!state.adding);
+  const hint = state.adding ? (coarseInput ? 'Tap the map to place the building' : 'Click the map to place the building') : '';
+  if (rdHint.textContent !== hint) { rdHint.textContent = hint; rdHint.classList.toggle('show', !!hint); }
+}
+
+function deleteSelected() {
+  if (state.selectedBuilding < 0) return;
+  state.buildings.splice(state.selectedBuilding, 1);
+  state.selectedBuilding = -1;
+  scheduleCompute('draft'); requestRender();
+}
+
+function findBuildingAt(wx, wy) {
+  for (let i = state.buildings.length - 1; i >= 0; i--) {
+    if (pointInConvexPoly(wx, wy, getBuildingCorners(state.buildings[i]))) return i;
+  }
+  return -1;
+}
+
+// ===== Interaction: Pointer Events (mouse, touch and pen) =====
+const pointers = new Map();   // active pointers on the canvas: id -> {x, y} in canvas CSS px
+let gesture = null;           // current single-pointer gesture
+let pinch = null;             // current two-finger gesture
+const TAP_SLOP_TOUCH = 10, TAP_SLOP_MOUSE = 3;
+
+function setInputKind(pointerType) {
+  const coarse = pointerType === 'touch';
+  if (coarse !== coarseInput) { coarseInput = coarse; requestRender(); }
+  const root = document.documentElement;
+  root.classList.toggle('touch-ui', coarse);
+  root.classList.toggle('mouse-ui', !coarse);
+}
+
+function beginGesture(id, sx, sy, isTouch) {
+  const [wx, wy] = screenToWorld(sx, sy);
+  const g = { id, isTouch, type: 'pan', startX: sx, startY: sy, startWX: wx, startWY: wy, moved: false,
+              slop: isTouch ? TAP_SLOP_TOUCH : TAP_SLOP_MOUSE, tapTarget: -1,
+              viewX0: state.viewX, viewY0: state.viewY, offX: 0, offY: 0 };
+  gesture = g;
+
+  // Transmitter
   const [asx, asy] = worldToScreen(state.antennaX, state.antennaY);
-  if (Math.hypot(e.clientX - asx, e.clientY - asy) < 12) {
-    state.mode = 'draggingAntenna';
-    state.dragBuildingOffsetX = state.antennaX - wx;
-    state.dragBuildingOffsetY = state.antennaY - wy;
+  if (Math.hypot(sx - asx, sy - asy) < antennaHitR()) {
+    g.type = 'antenna'; state.mode = 'draggingAntenna';
+    g.offX = state.antennaX - wx; g.offY = state.antennaY - wy;
     return;
   }
 
-  if (state.mode === 'addBuilding') {
-    const bw = 10, bh = 10;
-    state.buildings.push({ x: wx - bw / 2, y: wy - bh / 2, w: bw, h: bh, angle: 0 });
-    state.selectedBuilding = state.buildings.length - 1;
-    state.mode = 'idle'; btnAdd.classList.remove('active'); canvas.style.cursor = 'crosshair';
-    scheduleCompute('draft'); requestRender();
-    return;
-  }
+  // Placing a new building: decided on release (a drag pans instead)
+  if (state.adding) { g.type = 'pan'; g.place = true; state.mode = 'addBuilding'; return; }
 
-  // Check rotation handle on selected building
   if (state.selectedBuilding >= 0) {
     const b = state.buildings[state.selectedBuilding];
+    // Rotation handle
     const [rhx, rhy] = getRotationHandlePos(b);
-    if (Math.hypot(e.clientX - rhx, e.clientY - rhy) < ROT_HANDLE_RADIUS + 4) {
+    if (Math.hypot(sx - rhx, sy - rhy) < rotHitR()) {
       const [cx, cy] = getBuildingCenter(b);
-      state.mode = 'rotatingBuilding';
+      g.type = 'rotate'; state.mode = 'rotatingBuilding';
       state.rotateOrigAngle = b.angle || 0;
       state.rotateStartAngle = Math.atan2(wy - cy, wx - cx);
       return;
     }
-  }
-
-  // Check resize edge on selected building
-  if (state.selectedBuilding >= 0) {
-    const edge = hitTestBuildingEdge(state.selectedBuilding, e.clientX, e.clientY);
+    // Resize edge / corner
+    const edge = hitTestBuildingEdge(state.selectedBuilding, sx, sy);
     if (edge) {
-      const b = state.buildings[state.selectedBuilding];
-      state.mode = 'resizingBuilding';
+      g.type = 'resize'; state.mode = 'resizingBuilding';
       state.resizeEdge = edge;
       state.resizeOrigRect = { x: b.x, y: b.y, w: b.w, h: b.h, angle: b.angle };
       state.dragStartWorldX = wx; state.dragStartWorldY = wy;
@@ -940,67 +1256,53 @@ canvas.addEventListener('mousedown', (e) => {
     }
   }
 
-  // Check click on any building (using rotated geometry)
-  let clickedBuilding = -1;
-  for (let i = state.buildings.length - 1; i >= 0; i--) {
-    if (pointInConvexPoly(wx, wy, getBuildingCorners(state.buildings[i]))) {
-      clickedBuilding = i;
-      break;
+  // Signal probe (touch): drag it around to read values
+  if (state.probe) {
+    const [psx, psy] = worldToScreen(state.probe.x, state.probe.y);
+    const onSelected = state.selectedBuilding >= 0 && findBuildingAt(wx, wy) === state.selectedBuilding;
+    if (!onSelected && Math.hypot(sx - psx, sy - psy) < (isTouch ? 24 : 12)) {
+      g.type = 'probe'; state.mode = 'probing';
+      g.offX = state.probe.x - wx; g.offY = state.probe.y - wy;
+      return;
     }
   }
 
-  if (clickedBuilding >= 0) {
-    state.selectedBuilding = clickedBuilding;
-    const b = state.buildings[clickedBuilding];
-    state.mode = 'draggingBuilding';
-    const [cx, cy] = getBuildingCenter(b);
-    state.dragBuildingOffsetX = cx - wx;
-    state.dragBuildingOffsetY = cy - wy;
-    requestRender();
+  const hit = findBuildingAt(wx, wy);
+  if (hit >= 0 && (!isTouch || hit === state.selectedBuilding)) {
+    // Mouse: press selects and drags at once. Touch: only an already selected
+    // building is dragged, so that panning across buildings cannot move them.
+    if (state.selectedBuilding !== hit) { state.selectedBuilding = hit; requestRender(); }
+    const [cx, cy] = getBuildingCenter(state.buildings[hit]);
+    g.type = 'move'; state.mode = 'draggingBuilding';
+    g.offX = cx - wx; g.offY = cy - wy;
     return;
   }
 
-  state.selectedBuilding = -1;
-  state.mode = 'panning';
-  state.dragStartScreenX = e.clientX; state.dragStartScreenY = e.clientY;
-  state.dragStartWorldX = state.viewX; state.dragStartWorldY = state.viewY;
-  canvas.style.cursor = 'grabbing';
-  requestRender();
-});
+  g.type = 'pan'; g.tapTarget = hit; state.mode = 'panning';
+  if (!isTouch) canvas.style.cursor = 'grabbing';
+}
 
-canvas.addEventListener('mousemove', (e) => {
-  const [wx, wy] = screenToWorld(e.clientX, e.clientY);
-  mouseWorldX = wx; mouseWorldY = wy;
-  rdX.textContent = wx.toFixed(1); rdY.textContent = wy.toFixed(1);
-
-  // Signal readout
-  if (state.heatmapImage && state.heatmapWorldBounds) {
-    const b = state.heatmapWorldBounds;
-    const gx = Math.round(((wx - b.x) / b.w) * state.heatmapImage.width);
-    const gy = Math.round(((b.y + b.h - wy) / b.h) * state.heatmapImage.height);
-    if (gx >= 0 && gx < state.heatmapImage.width && gy >= 0 && gy < state.heatmapImage.height) {
-      const sig = computeSignalAt(wx, wy, 1, state.scene, state.txPower_dBm);
-      rdSig.textContent = sig > -200 ? sig.toFixed(1) : 'N/A';
-    } else rdSig.textContent = '-';
-  }
-
-  if (state.mode === 'panning') {
-    const dx = (e.clientX - state.dragStartScreenX) / state.zoom;
-    const dy = (e.clientY - state.dragStartScreenY) / state.zoom;
-    state.viewX = state.dragStartWorldX - dx; state.viewY = state.dragStartWorldY + dy;
+function applyGestureMove(g, sx, sy) {
+  const [wx, wy] = screenToWorld(sx, sy);
+  if (g.type === 'pan') {
+    state.viewX = g.viewX0 - (sx - g.startX) / state.zoom;
+    state.viewY = g.viewY0 + (sy - g.startY) / state.zoom;
+    liveUpdate();
+  } else if (g.type === 'probe') {
+    state.probe.x = wx + g.offX; state.probe.y = wy + g.offY;
+    setReadoutPoint(state.probe.x, state.probe.y);
     requestRender();
-  } else if (state.mode === 'draggingBuilding') {
+  } else if (g.type === 'move') {
     const b = state.buildings[state.selectedBuilding];
-    const newCx = wx + state.dragBuildingOffsetX;
-    const newCy = wy + state.dragBuildingOffsetY;
+    const newCx = wx + g.offX, newCy = wy + g.offY;
     b.x = Math.round((newCx - b.w / 2) * 2) / 2;
     b.y = Math.round((newCy - b.h / 2) * 2) / 2;
-    scheduleCompute('draft'); requestRender();
-  } else if (state.mode === 'draggingAntenna') {
-    state.antennaX = Math.round((wx + state.dragBuildingOffsetX) * 2) / 2;
-    state.antennaY = Math.round((wy + state.dragBuildingOffsetY) * 2) / 2;
-    scheduleCompute('draft'); requestRender();
-  } else if (state.mode === 'rotatingBuilding') {
+    liveUpdate();
+  } else if (g.type === 'antenna') {
+    state.antennaX = Math.round((wx + g.offX) * 2) / 2;
+    state.antennaY = Math.round((wy + g.offY) * 2) / 2;
+    liveUpdate();
+  } else if (g.type === 'rotate') {
     const b = state.buildings[state.selectedBuilding];
     const [cx, cy] = getBuildingCenter(b);
     const currentAngle = Math.atan2(wy - cy, wx - cx);
@@ -1012,8 +1314,8 @@ canvas.addEventListener('mousemove', (e) => {
     while (newAngle > Math.PI) newAngle -= 2 * Math.PI;
     while (newAngle < -Math.PI) newAngle += 2 * Math.PI;
     b.angle = newAngle;
-    scheduleCompute('draft'); requestRender();
-  } else if (state.mode === 'resizingBuilding') {
+    liveUpdate();
+  } else if (g.type === 'resize') {
     const b = state.buildings[state.selectedBuilding];
     const orig = state.resizeOrigRect;
     const a = orig.angle || 0;
@@ -1025,7 +1327,7 @@ canvas.addEventListener('mousemove', (e) => {
     const dly = -dwx * sinA + dwy * cosA;  // local Y delta (up)
     const edge = state.resizeEdge;
 
-    let nx = orig.x, ny = orig.y, nw = orig.w, nh = orig.h;
+    let nw = orig.w, nh = orig.h;
     // Compute center of original rect
     const ocx = orig.x + orig.w / 2, ocy = orig.y + orig.h / 2;
 
@@ -1063,62 +1365,206 @@ canvas.addEventListener('mousemove', (e) => {
     b.x = Math.round((newCx - b.w / 2) * 2) / 2;
     b.y = Math.round((newCy - b.h / 2) * 2) / 2;
 
-    scheduleCompute('draft'); requestRender();
+    liveUpdate();
   }
+}
 
-  // Update cursor for hover
-  if (state.mode === 'idle' && state.selectedBuilding >= 0) {
-    const b = state.buildings[state.selectedBuilding];
-    const [rhx, rhy] = getRotationHandlePos(b);
-    if (Math.hypot(e.clientX - rhx, e.clientY - rhy) < ROT_HANDLE_RADIUS + 4) {
-      canvas.style.cursor = 'grab';
+function handleTap(g) {
+  const wx = g.startWX, wy = g.startWY;
+  if (g.place) {
+    const bw = 10, bh = 10;
+    state.buildings.push({ x: wx - bw / 2, y: wy - bh / 2, w: bw, h: bh, angle: 0 });
+    state.selectedBuilding = state.buildings.length - 1;
+    setAddMode(false);
+    scheduleCompute('draft'); requestRender();
+    return;
+  }
+  if (g.type === 'pan') {
+    if (g.tapTarget >= 0) {
+      state.selectedBuilding = g.tapTarget;           // touch: tap selects
     } else {
-      const edge = hitTestBuildingEdge(state.selectedBuilding, e.clientX, e.clientY);
-      canvas.style.cursor = edgeToCursor(edge) || 'crosshair';
+      state.selectedBuilding = -1;                    // tap / click on empty space deselects
+      if (g.isTouch) {                                // touch: drop (or move) the signal probe
+        if (!state.probe) state.probe = { x: wx, y: wy };
+        else { state.probe.x = wx; state.probe.y = wy; }
+      }
+    }
+    requestRender();
+  } else if (g.type === 'resize') {
+    // A tap that only landed in the enlarged grab zone outside the building deselects
+    if (!hitTestBuildingBody(state.selectedBuilding, g.startX, g.startY)) {
+      const [lx, ly] = screenToBuildingLocal(state.buildings[state.selectedBuilding], g.startX, g.startY);
+      const b = state.buildings[state.selectedBuilding];
+      const ox = Math.abs(lx) - b.w * state.zoom / 2, oy = Math.abs(ly) - b.h * state.zoom / 2;
+      if (Math.max(ox, oy) > EDGE_GRAB_PX) {
+        state.selectedBuilding = -1;
+        if (g.isTouch) {
+          if (!state.probe) state.probe = { x: wx, y: wy };
+          else { state.probe.x = wx; state.probe.y = wy; }
+        }
+        requestRender();
+      }
     }
   }
+}
+
+function finishGesture(g, cancelled) {
+  const changedScene = g.moved && g.type !== 'probe';
+  if (!g.moved && !cancelled) handleTap(g);
+  state.resizeEdge = null; state.resizeOrigRect = null;
+  state.mode = state.adding ? 'addBuilding' : 'idle';
+  canvas.style.cursor = state.adding ? 'copy' : 'crosshair';
+  if (changedScene) scheduleCompute('draft');
+  // On touch there is no hover: fall back to the probe (if any) for the readout
+  if (g.isTouch && state.probe) setReadoutPoint(state.probe.x, state.probe.y);
+  requestRender();
+}
+
+function startPinch() {
+  const pts = Array.from(pointers.values());
+  const a = pts[0], b = pts[1];
+  const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+  const [wx, wy] = screenToWorld(cx, cy);
+  pinch = { d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), zoom0: state.zoom, wx, wy };
+  state.mode = 'pinching';
+}
+
+function updatePinch() {
+  const pts = Array.from(pointers.values());
+  if (pts.length < 2) return;
+  const a = pts[0], b = pts[1];
+  const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+  const d = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+  const z = Math.max(0.5, Math.min(200, pinch.zoom0 * d / pinch.d0));
+  state.zoom = z;
+  // Keep the world point that was under the pinch centre under it
+  state.viewX = pinch.wx - (cx - viewW / 2) / z;
+  state.viewY = pinch.wy + (cy - viewH / 2) / z;
+  liveUpdate();
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  setInputKind(e.pointerType);
+  const isTouch = e.pointerType === 'touch';
+  const [sx, sy] = eventPos(e);
+  pointers.set(e.pointerId, { x: sx, y: sy });
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or already released pointer */ }
+  if (e.cancelable) e.preventDefault();
+
+  if (pointers.size === 2) {
+    // Second finger: whatever the first finger was doing becomes a pinch
+    if (gesture) { const g = gesture; gesture = null; g.moved = true; g.place = false; finishGesture(g, true); }
+    startPinch();
+    return;
+  }
+  if (pointers.size > 2) return;
+  beginGesture(e.pointerId, sx, sy, isTouch);
+  if (!isTouch || gesture.type !== 'pan') setReadoutPoint(...screenToWorld(sx, sy));
 });
 
-canvas.addEventListener('mouseup', () => {
-  if (state.mode === 'panning') canvas.style.cursor = 'crosshair';
-  if (state.mode === 'draggingBuilding' || state.mode === 'draggingAntenna' || state.mode === 'resizingBuilding' || state.mode === 'rotatingBuilding') {
-    scheduleCompute('draft');
+canvas.addEventListener('pointermove', (e) => {
+  const [sx, sy] = eventPos(e);
+  const tracked = pointers.get(e.pointerId);
+  if (tracked) { tracked.x = sx; tracked.y = sy; }
+
+  if (pinch) { if (tracked) updatePinch(); return; }
+
+  if (gesture && gesture.id === e.pointerId) {
+    const g = gesture;
+    if (!g.moved) {
+      if (Math.hypot(sx - g.startX, sy - g.startY) < g.slop) return;
+      g.moved = true;
+    }
+    if (g.type !== 'probe') setReadoutPoint(...screenToWorld(sx, sy));
+    applyGestureMove(g, sx, sy);
+    return;
   }
-  if (state.mode !== 'addBuilding') {
-    state.mode = 'idle'; state.resizeEdge = null; state.resizeOrigRect = null;
+  if (gesture || tracked) return;
+
+  // Hover (mouse / pen): readout follows the cursor, cursor shows what a press would do
+  if (e.pointerType === 'touch') return;
+  setReadoutPoint(...screenToWorld(sx, sy));
+  if (state.adding) { canvas.style.cursor = 'copy'; return; }
+  if (state.selectedBuilding >= 0) {
+    const b = state.buildings[state.selectedBuilding];
+    const [rhx, rhy] = getRotationHandlePos(b);
+    if (Math.hypot(sx - rhx, sy - rhy) < rotHitR()) {
+      canvas.style.cursor = 'grab';
+    } else {
+      const edge = hitTestBuildingEdge(state.selectedBuilding, sx, sy);
+      canvas.style.cursor = edgeToCursor(edge) || 'crosshair';
+    }
+  } else {
+    canvas.style.cursor = 'crosshair';
   }
 });
 
-canvas.addEventListener('mouseleave', () => {
-  if (state.mode !== 'idle' && state.mode !== 'addBuilding') {
-    state.mode = 'idle'; state.resizeEdge = null; canvas.style.cursor = 'crosshair';
-  }
-});
+function onPointerEnd(e) {
+  const cancelled = e.type === 'pointercancel';
+  const tracked = pointers.get(e.pointerId);
+  if (!tracked) return;
+  pointers.delete(e.pointerId);
+  try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ }
 
+  if (pinch) {
+    if (pointers.size < 2) {
+      pinch = null;
+      state.mode = state.adding ? 'addBuilding' : 'idle';
+      scheduleCompute('draft'); requestRender();
+      // A finger that stays down carries on as a pan
+      if (pointers.size === 1) {
+        const [id, p] = Array.from(pointers.entries())[0];
+        const [wx, wy] = screenToWorld(p.x, p.y);
+        gesture = { id, isTouch: true, type: 'pan', startX: p.x, startY: p.y, startWX: wx, startWY: wy, moved: true,
+                    slop: 0, tapTarget: -1, viewX0: state.viewX, viewY0: state.viewY, offX: 0, offY: 0 };
+        state.mode = 'panning';
+      }
+    }
+    return;
+  }
+  if (gesture && gesture.id === e.pointerId) {
+    const g = gesture; gesture = null;
+    finishGesture(g, cancelled);
+  }
+}
+canvas.addEventListener('pointerup', onPointerEnd);
+canvas.addEventListener('pointercancel', onPointerEnd);
+canvas.addEventListener('lostpointercapture', (e) => { if (pointers.has(e.pointerId)) onPointerEnd(e); });
+
+// Wheel zoom (desktop mouse and trackpad)
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+  const [sx, sy] = eventPos(e);
+  const [wx, wy] = screenToWorld(sx, sy);
   const zoomFactor = e.deltaY > 0 ? 0.85 : 1.18;
   const newZoom = Math.max(0.5, Math.min(200, state.zoom * zoomFactor));
   const ratio = newZoom / state.zoom;
   state.viewX = wx - (wx - state.viewX) / ratio;
   state.viewY = wy - (wy - state.viewY) / ratio;
   state.zoom = newZoom;
-  scheduleCompute('draft'); requestRender();
+  liveUpdate();
 }, { passive: false });
+
+// Keep the browser's own touch behaviours (scroll, pull to refresh, page pinch
+// zoom, double tap zoom, long press callout) away from the map.
+['touchstart', 'touchmove', 'touchend'].forEach((type) => {
+  canvas.addEventListener(type, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+});
+['gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('dblclick', (e) => e.preventDefault());
 
 // ===== Keyboard Shortcuts =====
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     state.selectedBuilding = -1;
-    if (state.mode === 'addBuilding') { state.mode = 'idle'; btnAdd.classList.remove('active'); canvas.style.cursor = 'crosshair'; }
+    if (state.adding) setAddMode(false);
     requestRender();
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
-    if (state.selectedBuilding >= 0) {
-      state.buildings.splice(state.selectedBuilding, 1);
-      state.selectedBuilding = -1;
-      scheduleCompute('draft'); requestRender();
-    }
+    deleteSelected();
   }
 });
 
@@ -1126,8 +1572,9 @@ document.addEventListener('keydown', (e) => {
 txPowerSlider.addEventListener('input', () => {
   state.txPower_dBm = parseInt(txPowerSlider.value);
   txPowerVal.textContent = state.txPower_dBm + ' dBm';
-  scheduleCompute('draft');
+  liveUpdate();
 });
+txPowerSlider.addEventListener('change', () => scheduleCompute('draft'));
 heatOpacitySlider.addEventListener('input', () => {
   state.heatOpacity = parseInt(heatOpacitySlider.value) / 100;
   heatOpacityVal.textContent = Math.round(state.heatOpacity * 100) + '%';
@@ -1141,18 +1588,14 @@ sigMaxSlider.addEventListener('input', () => {
   state.sigMax = parseInt(sigMaxSlider.value); sigMaxVal.textContent = state.sigMax;
   drawLegend(); recolorizeHeatmap();
 });
-btnAdd.addEventListener('click', () => {
-  if (state.mode === 'addBuilding') { state.mode = 'idle'; btnAdd.classList.remove('active'); canvas.style.cursor = 'crosshair'; }
-  else { state.mode = 'addBuilding'; btnAdd.classList.add('active'); canvas.style.cursor = 'copy'; }
+btnAdd.addEventListener('click', () => setAddMode(!state.adding));
+btnDelete.addEventListener('click', deleteSelected);
+btnToggle.addEventListener('click', () => {
+  const open = !controlPanel.classList.contains('expanded');
+  controlPanel.classList.toggle('expanded', open);
+  btnToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  resizeCanvas();
 });
-btnDelete.addEventListener('click', () => {
-  if (state.selectedBuilding >= 0) {
-    state.buildings.splice(state.selectedBuilding, 1);
-    state.selectedBuilding = -1;
-    scheduleCompute('draft'); requestRender();
-  }
-});
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ===== Initialize =====
 function init() {
@@ -1168,6 +1611,14 @@ function init() {
   state.viewY = 0;
   state.selectedBuilding = -1;
   state.mode = 'idle';
+  state.adding = false;
+  state.probe = null;
+  state.readoutPt = null;
+  rebuildSceneCache();
+  resizeCanvas();
+  // Fit the default scene on phone-sized screens (desktop keeps the original zoom of 5)
+  if (Math.min(viewW, viewH) < 600) state.zoom = Math.max(1.5, Math.min(5, Math.min(viewW, viewH) / 190));
+  computeLive();          // something on screen right away
   scheduleCompute('draft');
   requestRender();
   drawLegend();
@@ -1176,6 +1627,7 @@ init();
 
 window._simState = state;
 window._worldToScreen = worldToScreen;
+window._rotHandlePos = (i) => getRotationHandlePos(state.buildings[i]);
 
 })();
 </script>

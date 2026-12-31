@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Stack Effect Pressure Simulator</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -11,7 +11,10 @@ body {
   background: #1a1a2e;
   color: #e0e0e0;
   min-height: 100vh;
-  overflow-x: hidden;
+  min-height: 100dvh;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 h1 {
   text-align: center;
@@ -55,6 +58,14 @@ h1 {
   display: flex;
   gap: 0;
   flex: 0 1 auto;
+}
+#buildingCanvas { width: 360px; height: 520px; touch-action: none; }
+#chartCanvas { width: 200px; height: 520px; }
+#vestibuleCanvas { width: 308px; height: 216px; }
+canvas {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .building-panel {
   flex: 0 0 auto;
@@ -116,8 +127,19 @@ input[type="range"] {
   cursor: pointer;
   transition: background 0.15s;
 }
-.floor-controls button:hover {
+.floor-controls button, .presets button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  font-family: inherit;
+}
+.floor-controls button:active {
   background: #0f3460;
+}
+@media (hover: hover) {
+  .floor-controls button:hover { background: #0f3460; }
+  .presets button:hover { background: #0f3460; color: #fff; }
 }
 .floor-controls .floor-num {
   font-size: 1.6rem;
@@ -141,7 +163,7 @@ input[type="range"] {
   cursor: pointer;
   transition: all 0.15s;
 }
-.presets button:hover, .presets button.active {
+.presets button.active {
   background: #0f3460;
   color: #fff;
 }
@@ -186,6 +208,107 @@ input[type="range"] {
   margin-top: 6px;
   min-height: 1.2em;
 }
+
+/* ---- Touch-friendly controls (phones, tablets, narrow windows) ---- */
+@media (pointer: coarse), (max-width: 999px) {
+  .control-group { margin-bottom: 8px; }
+  .control-group label { font-size: 0.9rem; margin-bottom: 0; }
+  .control-group .value { font-size: 1rem; }
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    height: 44px;
+    margin: 0;
+    background: transparent;
+    touch-action: pan-y;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: #0f3460;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 30px;
+    height: 30px;
+    margin-top: -12px;
+    border-radius: 50%;
+    background: #e94560;
+    border: 2px solid #f0f0f0;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: #0f3460;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #e94560;
+    border: 2px solid #f0f0f0;
+  }
+  .floor-controls { gap: 16px; margin-top: 4px; }
+  .floor-controls button { width: 48px; height: 48px; font-size: 1.5rem; }
+  .floor-controls .floor-num { min-width: 56px; }
+  .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 6px; }
+  .presets button { min-height: 44px; font-size: 0.9rem; padding: 6px 8px; }
+}
+
+/* ---- Two columns: diagram stays in view on the left, controls scroll on the right
+       (phones in landscape, tablets, narrow desktop windows) ---- */
+@media (max-width: 999px) {
+  .app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+    gap: 12px;
+    padding: 0 max(12px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  .viz-col { position: -webkit-sticky; position: sticky; top: 8px; min-width: 0; z-index: 5; }
+  .building-panel { flex: 3 1 0; min-width: 0; padding: 10px 0 10px 10px; }
+  .chart-panel { flex: 2 1 0; min-width: 0; padding: 10px 10px 10px 0; }
+  .building-panel h2 { padding-right: 8px; }
+  .viz-col h2 {
+    font-size: 0.72rem;
+    letter-spacing: 0.4px;
+    margin-bottom: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #buildingCanvas, #chartCanvas {
+    width: 100%;
+    height: clamp(200px, calc(100vh - 130px), 520px);
+    height: clamp(200px, calc(100svh - 130px), 520px);
+  }
+  .hover-info { font-size: 0.75rem; line-height: 1.25; min-height: 2.5em; margin-top: 4px; }
+  .right-col { flex: none; min-width: 0; gap: 12px; }
+  #vestibuleCanvas { width: 100%; max-width: 420px; }
+  h1 { font-size: 1.25rem; padding: 12px 12px 4px; }
+  .subtitle { padding: 0 12px; margin-bottom: 10px; }
+}
+
+/* ---- Single column (phones in portrait): diagram pinned on top, controls below ---- */
+@media (max-width: 639px) {
+  .app { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .viz-col {
+    top: 0;
+    background: #1a1a2e;
+    padding: max(6px, env(safe-area-inset-top)) 0 6px;
+    box-shadow: 0 8px 8px -8px rgba(0,0,0,0.7);
+  }
+  #buildingCanvas, #chartCanvas {
+    height: clamp(230px, 40vh, 520px);
+    height: clamp(230px, 40svh, 520px);
+  }
+}
+@media (max-width: 639px) and (max-height: 559px) {
+  .viz-col { position: static; box-shadow: none; }
+}
 </style>
 </head>
 <body>
@@ -194,11 +317,11 @@ input[type="range"] {
 
 <div class="app">
   <!-- Left: Building cross-section + pressure chart -->
-  <div class="viz-col panel" style="padding:0; display:flex; border:none; background:none;">
+  <div class="viz-col">
     <div class="panel building-panel">
       <h2>Building Cross-Section</h2>
       <canvas id="buildingCanvas" width="360" height="520"></canvas>
-      <div class="hover-info" id="hoverInfo">Hover over the building to see pressure at that height</div>
+      <div class="hover-info" id="hoverInfo" aria-live="polite">Hover over the building to see pressure at that height</div>
     </div>
     <div class="panel chart-panel">
       <h2>ΔP vs Height</h2>
@@ -214,49 +337,49 @@ input[type="range"] {
       <div class="control-group">
         <label>Number of Floors</label>
         <div class="floor-controls">
-          <button id="floorMinus">−</button>
+          <button id="floorMinus" type="button" aria-label="Fewer floors">−</button>
           <span class="floor-num" id="floorNum">10</span>
-          <button id="floorPlus">+</button>
+          <button id="floorPlus" type="button" aria-label="More floors">+</button>
         </div>
       </div>
 
       <div class="control-group">
         <label>Season Presets</label>
         <div class="presets">
-          <button data-preset="coldWinter">Cold Winter</button>
-          <button data-preset="mildWinter" class="active">Mild Winter</button>
-          <button data-preset="spring">Spring/Fall</button>
-          <button data-preset="summer">Summer</button>
+          <button type="button" data-preset="coldWinter">Cold Winter</button>
+          <button type="button" data-preset="mildWinter" class="active">Mild Winter</button>
+          <button type="button" data-preset="spring">Spring/Fall</button>
+          <button type="button" data-preset="summer">Summer</button>
         </div>
       </div>
 
       <div class="control-group">
-        <label>Outside Temperature <span class="value" id="tempOutVal">32°F</span></label>
+        <label for="tempOut">Outside Temperature <span class="value" id="tempOutVal">32°F</span></label>
         <input type="range" id="tempOut" min="-22" max="125" value="32" step="1">
       </div>
 
       <div class="control-group">
-        <label>Inside Temperature <span class="value" id="tempInVal">72°F</span></label>
+        <label for="tempIn">Inside Temperature <span class="value" id="tempInVal">72°F</span></label>
         <input type="range" id="tempIn" min="59" max="86" value="72" step="1">
       </div>
 
       <div class="control-group">
-        <label>HVAC Pressurization <span class="value" id="hvacVal">0 Pa</span></label>
+        <label for="hvacSlider">HVAC Pressurization <span class="value" id="hvacVal">0 Pa</span></label>
         <input type="range" id="hvacSlider" min="-75" max="75" value="0" step="1">
       </div>
 
       <div class="control-group">
-        <label>NPP Position <span class="value" id="nppVal">50%</span></label>
+        <label for="nppSlider">NPP Position <span class="value" id="nppVal">50%</span></label>
         <input type="range" id="nppSlider" min="10" max="90" value="50" step="1">
       </div>
 
       <div class="control-group">
-        <label>Shaft Effect <span class="value" id="shaftVal">1.0×</span></label>
+        <label for="shaftSlider">Shaft Effect <span class="value" id="shaftVal">1.0×</span></label>
         <input type="range" id="shaftSlider" min="5" max="20" value="10" step="1">
       </div>
 
       <div class="control-group">
-        <label>Door Closer Force <span class="value" id="closerVal">9 lbf</span></label>
+        <label for="closerSlider">Door Closer Force <span class="value" id="closerVal">9 lbf</span></label>
         <input type="range" id="closerSlider" min="5" max="25" value="9" step="1">
       </div>
     </div>
@@ -339,6 +462,56 @@ const bCtx = buildingCanvas.getContext('2d');
 const cCtx = chartCanvas.getContext('2d');
 const vCtx = vestibuleCanvas.getContext('2d');
 
+// ---- Canvas sizing ----
+// Canvases are sized by CSS. All drawing uses CSS pixels; the backing store is
+// scaled by devicePixelRatio so the graphics stay sharp on high-density screens.
+const FONT = '-apple-system, "Segoe UI", system-ui, sans-serif';
+function fnt(px, bold) {
+  return `${bold ? 'bold ' : ''}${Math.max(px, 10)}px ${FONT}`;
+}
+
+function fitCanvas(canvas, ctx) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const W = Math.max(1, Math.round(canvas.clientWidth || canvas.width));
+  const H = Math.max(1, Math.round(canvas.clientHeight || canvas.height));
+  const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+  if (canvas.width !== pw) canvas.width = pw;
+  if (canvas.height !== ph) canvas.height = ph;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  return { W, H };
+}
+
+function cssSize(canvas) {
+  return {
+    W: Math.max(1, Math.round(canvas.clientWidth || canvas.width)),
+    H: Math.max(1, Math.round(canvas.clientHeight || canvas.height)),
+  };
+}
+
+// Compact layout when the diagram is narrower than its desktop size
+function isCompact() {
+  return cssSize(buildingCanvas).W < 300;
+}
+
+// Building and chart share top/bottom margins so their height axes line up
+function buildingGeom() {
+  const { W, H } = cssSize(buildingCanvas);
+  const m = isCompact()
+    ? { top: 16, bottom: 46, left: 30, right: 37 }
+    : { top: 30, bottom: 50, left: 30, right: 30 };
+  return { W, H, x: m.left, y: m.top, w: W - m.left - m.right, h: H - m.top - m.bottom };
+}
+
+function chartGeom() {
+  const { W, H } = cssSize(chartCanvas);
+  const compact = isCompact();
+  const m = compact
+    ? { top: 16, bottom: 46, left: 6, right: 6 }
+    : { top: 30, bottom: 50, left: 50, right: 20 };
+  return { W, H, compact, x: m.left, y: m.top, w: W - m.left - m.right, h: H - m.top - m.bottom };
+}
+
 // ---- Drawing helpers ----
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -360,16 +533,23 @@ function pressureColor(dp, maxDp) {
   }
 }
 
+// Height probe (hover with a mouse, touch or drag with a finger).
+// Fraction of building height, or null when nothing is probed.
+let probeFrac = null;
+
+// Heights (as fractions of the building) where airflow arrows are drawn.
+// Snapped to mid-floor so the arrows sit between the floor labels.
+function arrowFractions() {
+  const n = state.floors;
+  return [0.15, 0.3, 0.7, 0.85].map(f => (Math.min(n - 1, Math.max(0, Math.round(f * n - 0.5))) + 0.5) / n)
+    .filter((f, i, a) => a.indexOf(f) === i);
+}
+
 // ---- Draw Building ----
 function drawBuilding() {
-  const W = buildingCanvas.width, H_canvas = buildingCanvas.height;
-  bCtx.clearRect(0, 0, W, H_canvas);
-
-  const margin = { top: 30, bottom: 50, left: 30, right: 30 };
-  const bldgW = W - margin.left - margin.right;
-  const bldgH = H_canvas - margin.top - margin.bottom;
-  const bldgX = margin.left;
-  const bldgY = margin.top;
+  fitCanvas(buildingCanvas, bCtx);
+  const g = buildingGeom();
+  const bldgW = g.w, bldgH = g.h, bldgX = g.x, bldgY = g.y;
 
   const H = buildingHeight();
   const maxDp = Math.max(Math.abs(deltaP(0)), Math.abs(deltaP(H)), 1);
@@ -410,17 +590,25 @@ function drawBuilding() {
     bCtx.stroke();
   }
 
-  // Floor labels
-  bCtx.font = '10px Segoe UI';
+  // Floor labels (thinned out so they never overlap)
+  bCtx.font = fnt(10);
   bCtx.fillStyle = '#777';
   bCtx.textAlign = 'right';
+  const perFloor = bldgH / state.floors;
+  const labelStep = Math.max(state.floors <= 15 ? 1 : 2, Math.ceil(12 / perFloor));
+  // Rows used by airflow arrows; labels that would sit under an arrow are skipped
+  const arrowYs = arrowFractions()
+    .filter(fr => Math.min(Math.abs(deltaP(fr * H)) / maxDp, 1) >= 0.02)
+    .map(fr => bldgY + bldgH - fr * bldgH);
+  const underArrow = (y) => arrowYs.some(ay => Math.abs(ay - y) < 6);
   for (let f = 0; f <= state.floors; f++) {
     const y = bldgY + bldgH - (f / state.floors) * bldgH;
+    if (underArrow(y)) continue;
     if (f === 0) {
       bCtx.fillText('GF', bldgX - 4, y + 3);
     } else if (f === state.floors) {
       bCtx.fillText('Roof', bldgX - 4, y + 3);
-    } else if (state.floors <= 15 || f % 2 === 0) {
+    } else if (f % labelStep === 0 && (state.floors - f) * perFloor >= 11 && f * perFloor >= 11) {
       bCtx.fillText(`F${f}`, bldgX - 4, y + 3);
     }
   }
@@ -435,7 +623,7 @@ function drawBuilding() {
   bCtx.lineTo(bldgX + bldgW, nppY);
   bCtx.stroke();
   bCtx.setLineDash([]);
-  bCtx.font = '11px Segoe UI';
+  bCtx.font = fnt(11);
   bCtx.fillStyle = '#f0c040';
   bCtx.textAlign = 'left';
   bCtx.fillText('NPP', bldgX + bldgW + 4, nppY + 4);
@@ -444,7 +632,7 @@ function drawBuilding() {
   drawAirflowArrows(bldgX, bldgY, bldgW, bldgH, maxDp);
 
   // Vestibule indicator at ground level
-  const vestW = bldgW * 0.25;
+  const vestW = Math.max(bldgW * 0.25, 46);
   const vestH = 16;
   const vestX = bldgX + (bldgW - vestW) / 2;
   const vestY = bldgY + bldgH - 2;
@@ -453,33 +641,51 @@ function drawBuilding() {
   bCtx.strokeStyle = '#4ecca3';
   bCtx.lineWidth = 1;
   bCtx.strokeRect(vestX, vestY, vestW, vestH);
-  bCtx.font = '9px Segoe UI';
+  bCtx.font = fnt(9);
   bCtx.fillStyle = '#4ecca3';
   bCtx.textAlign = 'center';
-  bCtx.fillText('Vestibule', vestX + vestW/2, vestY + vestH + 11);
+  bCtx.textBaseline = 'middle';
+  bCtx.fillText('Vestibule', vestX + vestW/2, vestY + vestH/2 + 1);
+  bCtx.textBaseline = 'alphabetic';
 
   // Ground label
-  bCtx.font = '10px Segoe UI';
+  bCtx.font = fnt(10);
   bCtx.fillStyle = '#666';
   bCtx.textAlign = 'center';
-  bCtx.fillText('Ground Level', bldgX + bldgW/2, bldgY + bldgH + 36);
+  bCtx.fillText('Ground Level', bldgX + bldgW/2, bldgY + bldgH + 32);
 
   // Height scale on right
   bCtx.textAlign = 'left';
   bCtx.fillStyle = '#666';
-  bCtx.font = '9px Segoe UI';
-  const heightSteps = Math.min(state.floors, 10);
+  bCtx.font = fnt(9);
+  let heightSteps = Math.min(state.floors, 10);
+  while (heightSteps > 1 && bldgH / heightSteps < 14) heightSteps = Math.ceil(heightSteps / 2);
   for (let i = 0; i <= heightSteps; i++) {
     const frac = i / heightSteps;
     const y = bldgY + bldgH - frac * bldgH;
     const h = frac * H;
+    if (Math.abs(y - nppY) < 11) continue; // leave room for the NPP label
+    if (underArrow(y)) continue;
     bCtx.fillText(`${h.toFixed(0)}m`, bldgX + bldgW + 4, y + 3);
+  }
+
+  // Probe line
+  if (probeFrac !== null) {
+    const y = bldgY + bldgH - probeFrac * bldgH;
+    bCtx.strokeStyle = '#ffffff88';
+    bCtx.lineWidth = 1;
+    bCtx.setLineDash([3, 3]);
+    bCtx.beginPath();
+    bCtx.moveTo(bldgX, y);
+    bCtx.lineTo(bldgX + bldgW, y);
+    bCtx.stroke();
+    bCtx.setLineDash([]);
   }
 }
 
 function drawAirflowArrows(bldgX, bldgY, bldgW, bldgH, maxDp) {
   const H = buildingHeight();
-  const arrowPositions = [0.15, 0.3, 0.7, 0.85];
+  const arrowPositions = arrowFractions();
 
   for (const frac of arrowPositions) {
     const h = frac * H;
@@ -529,14 +735,10 @@ function drawArrow(ctx, x1, y1, x2, y2, headSize) {
 
 // ---- Draw Pressure Chart ----
 function drawChart() {
-  const W = chartCanvas.width, Hc = chartCanvas.height;
-  cCtx.clearRect(0, 0, W, Hc);
-
-  const margin = { top: 30, bottom: 50, left: 50, right: 20 };
-  const plotW = W - margin.left - margin.right;
-  const plotH = Hc - margin.top - margin.bottom;
-  const plotX = margin.left;
-  const plotY = margin.top;
+  fitCanvas(chartCanvas, cCtx);
+  const g = chartGeom();
+  const W = g.W;
+  const plotW = g.w, plotH = g.h, plotX = g.x, plotY = g.y;
 
   const H = buildingHeight();
   const dpGround = deltaP(0);
@@ -609,47 +811,97 @@ function drawChart() {
   cCtx.setLineDash([]);
 
   // Axis labels
-  cCtx.font = '9px Segoe UI';
+  cCtx.font = fnt(9);
   cCtx.fillStyle = '#888';
   cCtx.textAlign = 'center';
   cCtx.fillText('0', zeroX, plotY + plotH + 12);
   const dpLabel = dpRange.toFixed(0);
-  cCtx.fillText(`-${dpLabel}`, plotX + 5, plotY + plotH + 12);
-  cCtx.fillText(`+${dpLabel}`, plotX + plotW - 5, plotY + plotH + 12);
-  cCtx.fillText('ΔP (Pa)', zeroX, plotY + plotH + 28);
+  if (g.compact) {
+    cCtx.textAlign = 'left';
+    cCtx.fillText(`-${dpLabel}`, plotX, plotY + plotH + 12);
+    cCtx.textAlign = 'right';
+    cCtx.fillText(`+${dpLabel}`, plotX + plotW, plotY + plotH + 12);
+    cCtx.textAlign = 'center';
+  } else {
+    cCtx.fillText(`-${dpLabel}`, plotX + 5, plotY + plotH + 12);
+    cCtx.fillText(`+${dpLabel}`, plotX + plotW - 5, plotY + plotH + 12);
+  }
+  cCtx.fillText('ΔP (Pa)', zeroX, plotY + plotH + 27);
 
   // Labels for negative = inward, positive = outward
-  cCtx.font = '8px Segoe UI';
+  cCtx.font = fnt(8);
   cCtx.fillStyle = '#6090d0';
-  cCtx.fillText('In > Out', plotX + plotW * 0.22, plotY + plotH + 40);
+  cCtx.fillText('In > Out', plotX + plotW * 0.22, plotY + plotH + 41);
   cCtx.fillStyle = '#d06040';
-  cCtx.fillText('In < Out', plotX + plotW * 0.78, plotY + plotH + 40);
+  cCtx.fillText('In < Out', plotX + plotW * 0.78, plotY + plotH + 41);
 
-  // Ground / Roof ΔP value labels
-  cCtx.font = '10px Segoe UI';
+  // Ground / Roof ΔP value labels (flipped to the other side of the point
+  // when they would run off the edge of the chart)
+  cCtx.font = fnt(10);
   cCtx.fillStyle = '#ccc';
-  cCtx.textAlign = 'left';
   const dpGroundX = zeroX + (dpGround / dpRange) * (plotW / 2);
   const dpRoofX = zeroX + (dpRoof / dpRange) * (plotW / 2);
-  cCtx.fillText(`${dpGround.toFixed(1)} Pa`, dpGroundX + 6, plotY + plotH - 6);
-  cCtx.fillText(`${dpRoof.toFixed(1)} Pa`, dpRoofX + 6, plotY + 14);
+  // Ground value: beside the curve, on whichever side has room
+  const groundText = `${dpGround.toFixed(1)} Pa`;
+  const groundW = cCtx.measureText(groundText).width;
+  const gy = plotY + plotH - 6;
+  const towardZero = dpGround < 0 ? 1 : -1;
+  if (towardZero > 0 ? dpGroundX - 6 - groundW >= 2 : dpGroundX + 6 + groundW <= W - 2) {
+    // room on the outer side, away from the curve
+    cCtx.textAlign = towardZero > 0 ? 'right' : 'left';
+    cCtx.fillText(groundText, dpGroundX - towardZero * 6, gy);
+  } else {
+    cCtx.textAlign = towardZero > 0 ? 'left' : 'right';
+    cCtx.fillText(groundText, dpGroundX + towardZero * 12, gy);
+  }
+  // Roof value: above the plot, centered on the top of the curve
+  const roofText = `${dpRoof.toFixed(1)} Pa`;
+  const roofW = cCtx.measureText(roofText).width;
+  cCtx.textAlign = 'center';
+  cCtx.fillText(roofText, Math.min(W - 2 - roofW / 2, Math.max(2 + roofW / 2, dpRoofX)), plotY - 5);
+
+  // Probe dot
+  if (probeFrac !== null) {
+    const dp = deltaP(probeFrac * H);
+    const dotX = zeroX + (dp / dpRange) * (plotW / 2);
+    const dotY = plotY + plotH - probeFrac * plotH;
+    cCtx.fillStyle = '#fff';
+    cCtx.beginPath();
+    cCtx.arc(dotX, dotY, 4, 0, Math.PI * 2);
+    cCtx.fill();
+  }
 }
 
 // ---- Draw Vestibule ----
 function drawVestibule() {
-  const W = vestibuleCanvas.width, Hv = vestibuleCanvas.height;
-  vCtx.clearRect(0, 0, W, Hv);
-
   const dpGround = deltaP(0);
   const dpVest = dpGround / 2; // vestibule at average pressure
+  const dpAcrossExt = Math.abs(dpVest);
+  const dpAcrossInt = Math.abs(dpGround - dpVest);
+  const dpNoDoor = Math.abs(dpGround);
+  const forceExtLbf = nToLbf(doorForce(dpAcrossExt));
+  const forceIntLbf = nToLbf(doorForce(dpAcrossInt));
+  const forceNoLbf = nToLbf(doorForce(dpNoDoor));
 
-  const outsideX = 20, vestX = 100, insideX = 210, endX = W - 20;
+  // The comparison line wraps onto two lines when the canvas is too narrow for it
+  const cssW = cssSize(vestibuleCanvas).W;
+  const outsideX = cssW < 300 ? 10 : 20;
+  const noVestA = 'Without vestibule:';
+  const noVestB = `ΔP = ${dpNoDoor.toFixed(1)} Pa, F = ${forceNoLbf.toFixed(1)} lbf`;
+  vCtx.font = fnt(9);
+  const twoLines = vCtx.measureText(`${noVestA} ${noVestB}`).width > cssW - 2 * outsideX;
+  const wantH = twoLines ? '230px' : '';
+  if (vestibuleCanvas.style.height !== wantH) vestibuleCanvas.style.height = wantH;
+
+  const { W } = fitCanvas(vestibuleCanvas, vCtx);
+
+  const vestX = Math.round(W * 0.325), insideX = Math.round(W * 0.682), endX = W - outsideX;
   const wallY1 = 40, wallY2 = 160;
   const doorGap = 20;
   const midY = (wallY1 + wallY2) / 2;
 
   // Zone labels
-  vCtx.font = '11px Segoe UI';
+  vCtx.font = fnt(11);
   vCtx.textAlign = 'center';
   vCtx.fillStyle = '#aaa';
   vCtx.fillText('Outside', (outsideX + vestX) / 2, 28);
@@ -695,46 +947,40 @@ function drawVestibule() {
   vCtx.lineTo(insideX + doorLen * Math.cos(intDoorAngle), midY - doorGap/2 + doorLen * Math.sin(intDoorAngle));
   vCtx.stroke();
 
-  // Pressure values
-  vCtx.font = '10px Segoe UI';
+  // Pressure values (below mid height so they stay clear of the door panels)
+  const pY = midY + 30;
+  vCtx.font = fnt(10);
   vCtx.textAlign = 'center';
   vCtx.fillStyle = '#888';
-  vCtx.fillText('P = 0 (ref)', (outsideX + vestX) / 2, midY + 4);
+  vCtx.fillText('P = 0 (ref)', (outsideX + vestX) / 2, pY);
   vCtx.fillStyle = '#4ecca3';
-  vCtx.fillText(`P = ${(dpGround/2).toFixed(1)} Pa`, (vestX + insideX) / 2, midY + 4);
+  vCtx.fillText(`P = ${(dpGround/2).toFixed(1)} Pa`, (vestX + insideX) / 2, pY);
   vCtx.fillStyle = dpGround < 0 ? '#6090d0' : '#d06040';
-  vCtx.fillText(`P = ${dpGround.toFixed(1)} Pa`, (insideX + endX) / 2, midY + 4);
+  vCtx.fillText(`P = ${dpGround.toFixed(1)} Pa`, (insideX + endX) / 2, pY);
 
   // ΔP labels across doors
-  const dpAcrossExt = Math.abs(dpVest);
-  const dpAcrossInt = Math.abs(dpGround - dpVest);
-  const dpNoDoor = Math.abs(dpGround);
-
-  vCtx.font = '9px Segoe UI';
+  vCtx.font = fnt(9);
   vCtx.fillStyle = '#e94560';
   vCtx.fillText(`ΔP = ${dpAcrossExt.toFixed(1)} Pa`, vestX, wallY2 + 16);
   vCtx.fillText(`ΔP = ${dpAcrossInt.toFixed(1)} Pa`, insideX, wallY2 + 16);
 
-  // Force arrows on doors
-  const forceExt = doorForce(dpAcrossExt);
-  const forceInt = doorForce(dpAcrossInt);
-  const forceNo = doorForce(dpNoDoor);
-
-  const forceExtLbf = nToLbf(forceExt);
-  const forceIntLbf = nToLbf(forceInt);
-  const forceNoLbf = nToLbf(forceNo);
-
-  vCtx.font = 'bold 10px Segoe UI';
+  // Force on doors
+  vCtx.font = fnt(10, true);
   vCtx.fillStyle = forceExtLbf > ADA_LIMIT_LBF ? '#e94560' : '#4ecca3';
   vCtx.fillText(`F = ${forceExtLbf.toFixed(1)} lbf`, vestX, wallY2 + 30);
   vCtx.fillStyle = forceIntLbf > ADA_LIMIT_LBF ? '#e94560' : '#4ecca3';
   vCtx.fillText(`F = ${forceIntLbf.toFixed(1)} lbf`, insideX, wallY2 + 30);
 
   // "Without vestibule" comparison
-  vCtx.font = '9px Segoe UI';
+  vCtx.font = fnt(9);
   vCtx.fillStyle = '#888';
   vCtx.textAlign = 'left';
-  vCtx.fillText(`Without vestibule: ΔP = ${dpNoDoor.toFixed(1)} Pa, F = ${forceNoLbf.toFixed(1)} lbf`, outsideX, wallY2 + 48);
+  if (twoLines) {
+    vCtx.fillText(noVestA, outsideX, wallY2 + 47);
+    vCtx.fillText(noVestB, outsideX, wallY2 + 47 + 13);
+  } else {
+    vCtx.fillText(`${noVestA} ${noVestB}`, outsideX, wallY2 + 48);
+  }
 }
 
 function drawWallWithDoor(ctx, x, y1, y2, midY, gap) {
@@ -783,85 +1029,120 @@ function updateReadouts() {
   }).join('');
 }
 
-// ---- Hover interaction ----
-let hoverHeight = null;
+// ---- Height probe: hover with a mouse, touch or drag with a finger ----
+const hoverInfoEl = document.getElementById('hoverInfo');
+const touchFirst = !!(window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches);
+const PROBE_IDLE_TEXT = touchFirst
+  ? 'Touch or drag on the building to see pressure at that height'
+  : 'Hover over the building to see pressure at that height';
 
-buildingCanvas.addEventListener('mousemove', (e) => {
-  const rect = buildingCanvas.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
-
-  const margin = { top: 30, bottom: 50, left: 30, right: 30 };
-  const bldgX = margin.left;
-  const bldgY = margin.top;
-  const bldgW = buildingCanvas.width - margin.left - margin.right;
-  const bldgH = buildingCanvas.height - margin.top - margin.bottom;
-
-  if (x >= bldgX && x <= bldgX + bldgW && y >= bldgY && y <= bldgY + bldgH) {
-    const frac = 1 - (y - bldgY) / bldgH;
-    const H = buildingHeight();
-    const h = frac * H;
-    const dp = deltaP(h);
-    hoverHeight = h;
-    const hFt = (h * 3.28084).toFixed(0);
-    document.getElementById('hoverInfo').textContent =
-      `Height: ${h.toFixed(1)}m (${hFt} ft) | ΔP: ${dp.toFixed(1)} Pa | Floor ~${Math.floor(h / FLOOR_HEIGHT) + 1}`;
-
-    // Redraw with hover line
-    drawBuilding();
-    bCtx.strokeStyle = '#ffffff88';
-    bCtx.lineWidth = 1;
-    bCtx.setLineDash([3, 3]);
-    bCtx.beginPath();
-    bCtx.moveTo(bldgX, y);
-    bCtx.lineTo(bldgX + bldgW, y);
-    bCtx.stroke();
-    bCtx.setLineDash([]);
-
-    // Hover dot on chart
-    drawChart();
-    const chartMargin = { top: 30, bottom: 50, left: 50, right: 20 };
-    const plotW = chartCanvas.width - chartMargin.left - chartMargin.right;
-    const plotH = chartCanvas.height - chartMargin.top - chartMargin.bottom;
-    const plotX = chartMargin.left;
-    const plotY = chartMargin.top;
-    const dpRange = Math.max(Math.abs(deltaP(0)), Math.abs(deltaP(H)), 1) * 1.2;
-    const zeroX = plotX + plotW / 2;
-    const dotX = zeroX + (dp / dpRange) * (plotW / 2);
-    const dotY = plotY + plotH - frac * plotH;
-    cCtx.fillStyle = '#fff';
-    cCtx.beginPath();
-    cCtx.arc(dotX, dotY, 4, 0, Math.PI * 2);
-    cCtx.fill();
-  } else {
-    hoverHeight = null;
-    document.getElementById('hoverInfo').textContent = 'Hover over the building to see pressure at that height';
+function updateProbeInfo() {
+  if (probeFrac === null) {
+    hoverInfoEl.textContent = PROBE_IDLE_TEXT;
+    return;
   }
-});
+  const H = buildingHeight();
+  const h = probeFrac * H;
+  const dp = deltaP(h);
+  const hFt = (h * 3.28084).toFixed(0);
+  const floor = Math.min(Math.floor(h / FLOOR_HEIGHT) + 1, state.floors);
+  hoverInfoEl.textContent =
+    `Height: ${h.toFixed(1)}m (${hFt} ft) | ΔP: ${dp.toFixed(1)} Pa | Floor ~${floor}`;
+}
 
-buildingCanvas.addEventListener('mouseleave', () => {
-  hoverHeight = null;
-  document.getElementById('hoverInfo').textContent = 'Hover over the building to see pressure at that height';
+function setProbe(frac) {
+  if (frac === probeFrac) return;
+  probeFrac = frac;
   drawBuilding();
   drawChart();
+  updateProbeInfo();
+}
+
+// Convert a pointer position to a fraction of building height.
+// clampToBuilding: a finger is imprecise, so touches snap into the building.
+function probeFromEvent(e, clampToBuilding) {
+  const rect = buildingCanvas.getBoundingClientRect();
+  const g = buildingGeom();
+  // rect is in CSS pixels, the same units the drawing uses (allow for CSS scaling)
+  const x = (e.clientX - rect.left) * (g.W / (rect.width || g.W));
+  const y = (e.clientY - rect.top) * (g.H / (rect.height || g.H));
+  const inside = x >= g.x && x <= g.x + g.w && y >= g.y && y <= g.y + g.h;
+  if (!inside && !clampToBuilding) return null;
+  return Math.min(1, Math.max(0, 1 - (y - g.y) / g.h));
+}
+
+let activeTouchPointer = null;
+
+buildingCanvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return;
+  activeTouchPointer = e.pointerId;
+  try { buildingCanvas.setPointerCapture(e.pointerId); } catch (err) {}
+  setProbe(probeFromEvent(e, true));
+  e.preventDefault();
 });
+
+buildingCanvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') {
+    setProbe(probeFromEvent(e, false));
+  } else if (e.pointerId === activeTouchPointer) {
+    setProbe(probeFromEvent(e, true));
+    e.preventDefault();
+  }
+});
+
+function endTouchProbe(e) {
+  // The reading stays on screen after the finger lifts
+  if (e.pointerId === activeTouchPointer) activeTouchPointer = null;
+}
+buildingCanvas.addEventListener('pointerup', endTouchProbe);
+buildingCanvas.addEventListener('pointercancel', endTouchProbe);
+
+buildingCanvas.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse') setProbe(null);
+});
+
+// Keep the page from scrolling while a finger drags on the building
+// (backs up the CSS touch-action on older iOS versions)
+buildingCanvas.addEventListener('touchmove', (e) => {
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
 
 // ---- Controls ----
-document.getElementById('floorMinus').addEventListener('click', () => {
-  if (state.floors > 2) {
-    state.floors--;
-    document.getElementById('floorNum').textContent = state.floors;
-    update();
-  }
-});
+function stepFloors(delta) {
+  const n = Math.min(100, Math.max(2, state.floors + delta));
+  if (n === state.floors) return;
+  state.floors = n;
+  document.getElementById('floorNum').textContent = state.floors;
+  update();
+}
 
-document.getElementById('floorPlus').addEventListener('click', () => {
-  if (state.floors < 100) {
-    state.floors++;
-    document.getElementById('floorNum').textContent = state.floors;
-    update();
-  }
-});
+// A tap or click changes the count by one; pressing and holding repeats.
+function holdRepeat(btn, step) {
+  let timer = null, interval = null, repeated = false;
+  const stop = () => {
+    clearTimeout(timer);
+    clearInterval(interval);
+    timer = interval = null;
+    if (repeated) setTimeout(() => { repeated = false; }, 300);
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    stop();
+    repeated = false;
+    timer = setTimeout(() => {
+      repeated = true;
+      interval = setInterval(step, 80);
+    }, 450);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => btn.addEventListener(n, stop));
+  btn.addEventListener('click', () => {
+    if (repeated) { repeated = false; return; }
+    step();
+  });
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+holdRepeat(document.getElementById('floorMinus'), () => stepFloors(-1));
+holdRepeat(document.getElementById('floorPlus'), () => stepFloors(1));
 
 document.getElementById('tempOut').addEventListener('input', (e) => {
   const f = parseInt(e.target.value);
@@ -935,7 +1216,22 @@ function update() {
   drawChart();
   drawVestibule();
   updateReadouts();
+  updateProbeInfo();
 }
+
+// Redraw when the canvases change size (rotation, window resize, toolbar changes)
+let redrawQueued = false;
+function queueRedraw() {
+  if (redrawQueued) return;
+  redrawQueued = true;
+  requestAnimationFrame(() => { redrawQueued = false; update(); });
+}
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(queueRedraw);
+  [buildingCanvas, chartCanvas, vestibuleCanvas].forEach(c => ro.observe(c));
+}
+window.addEventListener('resize', queueRedraw);
+window.addEventListener('orientationchange', queueRedraw);
 
 // Initial render
 update();
