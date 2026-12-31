@@ -14,7 +14,6 @@
     --rule: #d9d5cb;
     --card: #fffdf8;
     --accent: #0b6e6e;
-    --tag-bg: #e9e5da;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -24,7 +23,6 @@
       --rule: #2a2f31;
       --card: #171b1c;
       --accent: #5fd0c5;
-      --tag-bg: #232829;
     }
   }
   * { box-sizing: border-box; }
@@ -77,17 +75,6 @@
     a.card:hover { border-color: var(--accent); transform: translateY(-2px); }
     a.card:hover h2 { color: var(--accent); }
   }
-  .tag {
-    align-self: flex-start;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--tag-bg);
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: .06em;
-    text-transform: uppercase;
-  }
   h2 { margin: 0; font-size: 20px; line-height: 1.25; font-weight: 650; transition: color .15s; }
   .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
   footer {
@@ -113,42 +100,34 @@
 
   <ul>
     <li><a class="card" href="soap-bubble.html">
-      <span class="tag">Optics</span>
       <h2>Soap bubble optics lab</h2>
       <p>Real-time, ray-traced thin-film interference on a soap bubble. Adjust film thickness, drainage, turbulence, refractive index and room lighting, and zoom into the iridescent swirls.</p>
     </a></li>
     <li><a class="card" href="eye-light-sim.html">
-      <span class="tag">Optics</span>
       <h2>Eye light simulator</h2>
       <p>What a light source looks like through the optics of a human eye. Wave optics of the pupil, aberrations and lens structure produce the halos, starbursts and glare. Needs WebGL2.</p>
     </a></li>
     <li><a class="card" href="universe-depth.html">
-      <span class="tag">Astronomy</span>
       <h2>Universe depth viewer</h2>
       <p>A 3D fly-through from nearby stars out to the cosmic web, built from real catalogues, with a telescope-at-Earth view and an outside view.</p>
     </a></li>
     <li><a class="card" href="antenna_radiation.html">
-      <span class="tag">Radio</span>
       <h2>915 MHz radio wave propagation</h2>
       <p>A top-down signal-strength heatmap around a 915 MHz transmitter. Set the power, then add, move, resize and rotate buildings to see how they shadow the signal.</p>
     </a></li>
     <li><a class="card" href="building_hvac.html">
-      <span class="tag">Buildings</span>
       <h2>Stack effect pressure simulator</h2>
       <p>Air-pressure differences in a tall building caused by thermal buoyancy. Change the floor count, temperatures and HVAC pressurization to see pressure by height and the resulting door forces.</p>
     </a></li>
     <li><a class="card" href="pump-sim.html">
-      <span class="tag">Water</span>
       <h2>Cycle-stop valve pump system</h2>
       <p>A live transient model of a well pump system, comparing a cycle-stop valve setup against two variable-frequency-drive proposals as sprinkler demand changes.</p>
     </a></li>
     <li><a class="card" href="film-lut-generator.html">
-      <span class="tag">Photography</span>
       <h2>Film LUT generator</h2>
       <p>Builds film-look LUTs for the Analogue iPhone camera app. Pick a starting look, adjust tone and color with live previews, and download a .cube file.</p>
     </a></li>
     <li><a class="card" href="lens_polisher.html">
-      <span class="tag">Game</span>
       <h2>LensPolisher</h2>
       <p>Polish a pane of glass into a lens and focus sunlight to start a fire before the sprinklers win, without grinding the glass so thin it shatters.</p>
     </a></li>
