@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kelvin wake simulator</title>
+<meta name="claude:search" content="Interactive ship wake simulator. Pick a boat, its speed and the water depth, and see the wake from above as an aerial photo would show it, plus a side view of the hull showing how it sits in the water and how the water moves below the surface. Two fingers (or mouse drag and Ctrl-scroll) zoom and pan the top view. Readouts cover wake angle, wave drag, sinkage, trim and water under the keel. The default scene is a Washington State ferry at 18 knots.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: the water is the page. Top view pinned; controls next to it; side view and readouts follow. Single dark theme by choice. */
+:root{
+  --ink:#0d171c; --panel:#15232a; --line:#2a3c44; --text:#dde6e3; --muted:#93a6a9;
+  --accent:#43b48b; --warn:#ff8f7a; --focus:#e6c27a;
+  --display:"Barlow",system-ui,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--ink);color:var(--text);font-family:var(--display);font-size:15px;line-height:1.4}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:1280px;margin:0 auto;padding:12px 16px 32px;display:grid;gap:12px 16px;grid-template-columns:minmax(0,1fr) 330px;grid-template-areas:"top side" "sec side" "notes notes";grid-template-rows:auto 1fr auto;align-items:start}
+.pin{grid-area:top;min-width:0}.side{grid-area:side;display:grid;gap:12px;position:sticky;top:12px}.secwrap{grid-area:sec;min-width:0}.notes{grid-area:notes}
+@media (max-width:860px){.wrap{display:block;padding:0 0 28px}.pin{position:sticky;top:0;z-index:5;background:var(--ink);box-shadow:0 6px 12px rgba(0,0,0,.35)}.side{position:static;margin:12px 16px}.secwrap{margin:0 0 12px}.notes{margin:0 16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.pane{position:relative;background:#6f7b76;overflow:hidden}
+.pane canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#topPane{aspect-ratio:4/3;max-height:calc(100svh - 300px);min-height:240px;width:100%;touch-action:pan-y;cursor:grab}
+#topPane:active{cursor:grabbing}
+@media (max-width:860px){#topPane{max-height:55svh;min-height:0}}
+.tag{position:absolute;left:6px;top:6px;font:500 11px/1.2 var(--mono);color:#f2f5f3;background:rgba(9,20,25,.62);padding:3px 6px;border-radius:3px;pointer-events:none}
+.tag.r{left:auto;right:6px}.tag:empty{display:none}
+#hint{top:auto;bottom:8px;left:auto;right:6px;display:none}
+#recentre{position:absolute;right:6px;top:30px;width:auto;padding:5px 9px;font:500 12px var(--mono);display:none}
+#err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;background:var(--panel)}
+#live{display:none;margin:0;padding:6px 16px;font:500 12px/1.3 var(--mono);font-variant-numeric:tabular-nums;color:var(--text);background:var(--panel);border-bottom:1px solid var(--line)}
+#live.bad{color:var(--warn)}
+@media (max-width:860px){#live{display:block}}
+</style>
+<div class="pin">
+  <div class="pane" id="topPane" tabindex="0" role="img" aria-label="Top view of the wake">
+    <canvas id="gl"></canvas><canvas id="ov"></canvas>
+    <div class="tag">Top view, moving with the boat</div>
+    <div class="tag r" id="busy"></div>
+    <button id="recentre" type="button">Recentre</button>
+    <div class="tag" id="hint">Two fingers to zoom and pan</div>
+    <div id="err">The top view needs WebGL 2 with float render targets, which this browser is not providing. Try a current Safari, Chrome or Firefox, or reload the page.</div>
+  </div>
+  <p id="live" aria-live="off">&nbsp;</p>
+</div>
+
+<style>
+.controls{background:var(--panel);border:1px solid var(--line);padding:14px;display:grid;gap:14px}
+.controls h1{font:600 18px/1.2 var(--display);margin:0;text-wrap:balance}
+.controls p{margin:0;color:var(--muted);font-size:13px}
+.row{display:grid;gap:4px}
+.row label{display:flex;justify-content:space-between;gap:8px;font-weight:500}
+.row output{font:400 13px var(--mono);color:var(--accent);font-variant-numeric:tabular-nums}
+select,button{font:inherit;color:var(--text);background:var(--ink);border:1px solid var(--line);padding:10px;border-radius:4px;width:100%;min-height:44px}
+button{cursor:pointer;background:var(--accent);color:#06231a;font-weight:600;border-color:transparent;min-height:0}
+input[type=range]{width:100%;accent-color:var(--accent);margin:0;height:40px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.chk{display:flex;gap:10px;align-items:center;min-height:40px}.chk input{width:20px;height:20px;accent-color:var(--accent);flex:none}
+.grp{display:grid;gap:12px;padding-top:12px;border-top:1px solid var(--line)}
+.grp>small{font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line)}
+.stats div{background:var(--panel);padding:7px 9px;min-width:0}
+.stats b{display:block;font:500 14px/1.25 var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stats span{font-size:12px;color:var(--muted)}
+.stats b.bad{color:var(--warn)}
+</style>
+<div class="side">
+<aside class="controls">
+  <h1>Kelvin wake simulator</h1>
+  <div class="grp"><small>Boat</small>
+    <div class="row"><label for="boat">Type</label><select id="boat"></select><p id="boatInfo"></p></div>
+    <div class="row"><label for="speed">Speed <output id="oSpeed"></output></label><input type="range" id="speed" min="1" max="25" step="0.5"></div>
+  </div>
+  <div class="grp"><small>Water</small>
+    <div class="row"><label for="depth">Depth <output id="oDepth"></output></label><input type="range" id="depth" min="0" max="100" step="1" aria-describedby="depthInfo"><p id="depthInfo" aria-live="polite"></p></div>
+  </div>
+  <div class="grp"><small>View</small>
+    <div class="row"><label for="zoom">Width of top view <output id="oZoom"></output></label><input type="range" id="zoom" min="1.5" max="30" step="0.5"></div>
+    <label class="chk" for="kelvin"><input type="checkbox" id="kelvin"> Show the edge of the wake wedge</label>
+    <p>Two fingers on the top view zoom and pan it. With a mouse, drag to pan and Ctrl-scroll to zoom. With the view focused, arrow keys pan, + and − zoom, 0 recentres.</p>
+  </div>
+</aside>
+<div class="stats">
+  <div><b id="sFr">–</b><span>Froude number (speed for its length)</span></div>
+  <div><b id="sFh">–</b><span>depth Froude number (1 = wave-speed limit)</span></div>
+  <div><b id="sAng">–</b><span>wake wedge half-angle</span></div>
+  <div><b id="sLam">–</b><span>length of the following waves</span></div>
+  <div><b id="sSink">–</b><span>hull sits lower by</span></div>
+  <div><b id="sTrim">–</b><span>trim (tilt bow to stern)</span></div>
+  <div><b id="sUkc">–</b><span>water under the keel</span></div>
+  <div><b id="sDrag">–</b><span>wave drag · power lost to waves</span></div>
+</div>
+</div>
+
+<style>
+#secPane{height:230px;background:#0f1c22}
+@media (max-width:860px){#secPane{height:190px}}
+#secPane.stale canvas{opacity:.45}
+.cap{margin:6px 0 0;font:400 12px/1.35 var(--mono);color:var(--muted)}
+.cap i{display:inline-block;width:46px;height:9px;vertical-align:-1px;margin-right:4px;border-radius:2px;background:linear-gradient(90deg,rgb(18,52,62),rgb(233,202,102))}
+@media (max-width:860px){.cap{padding:0 16px}}
+</style>
+<section class="secwrap">
+  <div class="pane" id="secPane" role="img" aria-label="Side view of the hull in the water"><canvas id="sec"></canvas></div>
+  <p class="cap">Side view along the centreline. Bow on the left; water flows left to right past the hull. The red stripe marks the hull's waterline at rest.</p>
+  <p class="cap" id="secNote"><i></i>still water to ¼ of boat speed</p>
+</section>
+
+<style>
+.notes{color:var(--muted);font-size:13px;max-width:72ch}
+.notes h2{font:600 14px var(--display);color:var(--text);margin:8px 0 6px}
+.notes ul{margin:0;padding-left:18px;display:grid;gap:5px}
+</style>
+<section class="notes">
+  <h2>What is computed, and what is approximated</h2>
+  <ul>
+    <li>Far-field wake: linear thin-ship theory. Each hull panel is a source whose strength is set by the hull's slope, placed on the hull surface (the Hogner form of Michell's theory). Its waves are summed over every direction for each pixel. Wake angle, wavelengths and bow and stern interference follow from that and were checked against independent calculations.</li>
+    <li>Wave drag is the energy those waves carry away. It equals Michell's classic integral only for a very narrow hull; for these hulls it differs from it by up to a factor of two either way, so read it as a rough figure. Below about a third of each boat's top speed it is small and less certain still.</li>
+    <li>Near the hull: the non-wave part of the flow uses mirror images of the hull in the surface and the seabed (a double-body approximation), blended toward zero at high speed. Treat heights within a beam or two (a couple of hull widths) of the hull as indicative.</li>
+    <li>Depth: waves obey the finite-depth wave equation, so the pattern changes as the boat nears the fastest wave speed the water allows, √(g × depth). Right at that speed linear theory breaks down and overstates heights and drag.</li>
+    <li>How the hull sits: sinkage and trim come from the pressure of the computed flow on the hull, plus Tuck's shallow-water squat formula when the water is shallower than about half a boat length. They are estimates. In shallow water above the wave-speed limit they are not computed. The tilt is drawn in the side view but is not fed back into the wake.</li>
+    <li>The tug and the speedboat are far too wide or too fast for thin-ship theory to be accurate. Planing is not modelled: the speedboat is treated as a displacement hull.</li>
+    <li>Prop wash and foam are drawn from an empirical width law (width ∝ distance<sup>1/4</sup>), not solved. A fixed 6-knot breeze ripples the surface; it does not affect the wake.</li>
+    <li>Hull shapes are simple analytic forms sized to each boat's length, beam, draft and displacement. The ferry's waterline beam (20 m against 27.4 m at the deck) is an estimate.</li>
+  </ul>
+</section>
+</div>
+
+<script id="physics">
+// ---------- physics (pure functions, also run under node for checks) ----------
+const g = 9.81, KN = 0.5144, RHO = 1025;
+// tr: transom stern (the closing taper is a virtual body, so shallow-water trim is not taken from it); plane: planes at speed
+const BOATS = {
+  ferry:    {name:'Ferry, Jumbo Mark II (WSF)', L:140.3, B:20,  deckB:27.4, T:5.3,  kn:18, max:25, xm:0,   pb:.05, nb:1.7, ps:.05, ns:1.7, zm:2.5, foam:1.0, look:'ferry'},
+  container:{name:'Container ship, 300 m',      L:300,   B:40,  deckB:40,   T:12,   kn:16, max:24, xm:0,   pb:.35, nb:2.4, ps:.35, ns:2.0, zm:6,   foam:.8,  look:'box'},
+  destroyer:{name:'Destroyer, 142 m',           L:142,   B:18,  deckB:19,   T:6.3,  kn:28, max:32, xm:.1,  pb:.0,  nb:1.7, ps:.35, ns:2.6, zm:3,   foam:1.2, look:'grey', tr:true},
+  tug:      {name:'Harbor tug, 30 m',           L:30,    B:10,  deckB:10.5, T:4,    kn:10, max:13, xm:0,   pb:.1,  nb:2.0, ps:.15, ns:2.0, zm:3,   foam:.8,  look:'tug'},
+  sail:     {name:'Sailboat, 35 ft',            L:9.5,   B:3.0, deckB:3.4,  T:0.75, kn:6,  max:9,  xm:.1,  pb:.0,  nb:1.7, ps:.0,  ns:1.9, zm:2,   foam:.15, look:'sail'},
+  speed:    {name:'Speedboat, 7 m',             L:7,     B:2.2, deckB:2.4,  T:0.32, kn:28, max:40, xm:.2,  pb:.0,  nb:1.5, ps:.6,  ns:3.5, zm:2,   foam:1.4, look:'speed', tr:true, plane:true},
+  kayak:    {name:'Sea kayak, 5 m',             L:5,     B:0.56,deckB:0.58, T:0.13, kn:3.5,max:7,  xm:.05, pb:.0,  nb:1.6, ps:.0,  ns:1.6, zm:2,   foam:0,   look:'kayak'}
+};
+function shapeX(b, xi){
+  if (xi <= -1 || xi >= 1) return 0;
+  let u, p, n;
+  if (xi < b.xm){ u = (b.xm - xi)/(1 + b.xm); p = b.pb; n = b.nb; } else { u = (xi - b.xm)/(1 - b.xm); p = b.ps; n = b.ns; }
+  return u <= p ? 1 : 1 - Math.pow((u - p)/(1 - p), n);
+}
+// half-breadth of the hull at (x along, z up, z<=0); bow at x=-L/2
+function halfBreadth(b, x, z){
+  const X = shapeX(b, 2*x/b.L); if (X <= 0) return 0;
+  const s = -z/(b.T*Math.pow(X,.3)); if (s >= 1) return 0;
+  return 0.5*b.B*X*(1 - Math.pow(Math.max(s,0), b.zm));
+}
+// deepest point of the hull on the vertical plane y=y0 (0 if the plane misses the hull)
+function hullBottom(b, x, y0){
+  const X = shapeX(b, 2*x/b.L); if (X <= 0) return 0;
+  const r = Math.abs(y0)/(0.5*b.B*X); if (r >= 1) return 0;
+  return -b.T*Math.pow(X,.3)*Math.pow(1 - r, 1/b.zm);
+}
+const HNX = 192, HNZ = 8, ROWS = 49, PNX = 48, PNZ = 4;
+function buildHull(b){
+  const dx = b.L/HNX, dz = b.T/HNZ, df = new Float32Array(HNX*HNZ), fm = new Float32Array(HNX*HNZ);
+  let vol = 0;
+  for (let i=0;i<HNX;i++){ const x0 = -b.L/2 + i*dx;
+    for (let l=0;l<HNZ;l++){ const z = -(l+.5)*dz, o = i*HNZ+l;
+      df[o] = halfBreadth(b,x0+dx,z) - halfBreadth(b,x0,z); fm[o] = halfBreadth(b,x0+dx/2,z); vol += 2*fm[o]*dx*dz; } }
+  // coarse panels for the near-field (double-body) flow: x, lateral offset, depth, flux/U per side pair
+  const pan = new Float32Array(PNX*PNZ*4), sx = HNX/PNX, sz = HNZ/PNZ;
+  for (let I=0;I<PNX;I++) for (let J=0;J<PNZ;J++){ let q=0, f=0;
+    for (let i=I*sx;i<(I+1)*sx;i++) for (let l=J*sz;l<(J+1)*sz;l++){ q += df[i*HNZ+l]*dz; f += fm[i*HNZ+l]; }
+    const o=(I*PNZ+J)*4; pan[o] = -b.L/2+(I+.5)*sx*dx; pan[o+1] = f/(sx*sz); pan[o+2] = -(J+.5)*sz*dz; pan[o+3] = q; }
+  // Squat (Tuck 1966, slender ship in shallow water): sinkage(x) = Fh^2/sqrt(1-Fh^2) * (cs + ct*(x-xf)), positive down.
+  const Bw = new Float64Array(HNX), Se = new Float64Array(HNX+1), Q = new Float64Array(HNX+1);
+  for (let e=0;e<=HNX;e++){ const x = -b.L/2+e*dx; for (let l=0;l<HNZ;l++) Se[e] += 2*halfBreadth(b,x,-(l+.5)*dz)*dz; }
+  let Aw=0, mx=0; for (let i=0;i<HNX;i++){ Bw[i] = 2*halfBreadth(b,-b.L/2+(i+.5)*dx,-1e-9); Aw += Bw[i]*dx; mx += Bw[i]*(-b.L/2+(i+.5)*dx)*dx; }
+  const xf = mx/Aw; let IL=0, cs=0, ct=0;
+  for (let e=0;e<=HNX;e++) for (let j=0;j<HNX;j++) Q[e] += (Se[j+1]-Se[j])*Math.log(Math.abs((e-j-.5)*dx));
+  for (let i=0;i<HNX;i++){ const x = -b.L/2+(i+.5)*dx, P = (Q[i+1]-Q[i])/dx; IL += Bw[i]*(x-xf)*(x-xf)*dx; cs += Bw[i]*P*dx; ct += Bw[i]*P*(x-xf)*dx; }
+  return {b, dx, dz, df, fm, vol, pan, squat:{cs:cs/(2*Math.PI*Aw), ct:b.tr ? 0 : ct/(2*Math.PI*IL), xf, Aw, IL}};
+}
+// Steady waves behind a boat in water of depth H satisfy (U kx)^2 = g k tanh(kH). Solve for k given the sideways wavenumber ky.
+function solveK(ky, k0, H){
+  let lo = ky, hi = .5*(k0 + Math.sqrt(k0*k0 + 4*ky*ky));
+  for (let i=0;i<50;i++){ const k = .5*(lo+hi); (k*k - k0*k*Math.tanh(k*H) - ky*ky < 0) ? lo = k : hi = k; }
+  return .5*(lo+hi);
+}
+// One wave component: k, kx, amplitude weight W (capped for use, since linear theory blows up at the critical speed) and d kx/d ky.
+function wave(ky, k0, H){
+  const k = solveK(ky,k0,H), kx = Math.sqrt(Math.max(k*k-ky*ky,1e-30)), kH = k*H, th = Math.tanh(kH);
+  const Wt = 1/Math.max(2 - (k0/k)*(th + (kH<30 ? kH*(1-th*th) : 0)), 1e-9);
+  return {k, kx, W: Math.min(25,Wt), slope: (ky/kx)*(2*Wt-1)};
+}
+// Half-angle of the wake wedge, degrees: the steepest ray, atan(max d kx/d ky). 19.47 in deep water, asin(1/Fh) above the critical speed.
+function wakeAngle(k0, H){
+  const Fh2 = 1/(k0*H); if (Fh2 >= 1) return Math.asin(Math.min(1,1/Math.sqrt(Fh2)))*180/Math.PI;
+  let m = 0; for (let i=0;i<=240;i++) m = Math.max(m, wave(k0*Math.pow(10,-4+6*i/240),k0,H).slope);
+  return Math.atan(m)*180/Math.PI;
+}
+// Free-wave table (finite-depth thin-ship theory, sources on the hull surface). Columns: samples of ky. Rows: stations along the
+// hull (sources ahead of the station only). Each texel: [Re C, Im C, kx, ky] so that zeta = sum_j cos(ky y) * Re(C e^{i kx x}).
+// The samples are spaced so the phase kx*x + ky*y advances by an equal amount between neighbours everywhere in the view
+// (plus a log-spaced floor near ky=0), which keeps the sum alias-free up to and through the critical speed.
+function* buildTableSteps(h, U, d, Xmax, Ymax, Ncap, H){
+  const b = h.b, k0 = g/(U*U), kx0 = wave(1e-9*k0,k0,H).kx, kap = .03*Math.min(k0, Math.max(kx0, 1e-3*k0)), P = 40*Math.PI/1.25;
+  const sOf = (ky,w) => Xmax*(w.kx-kx0) + Ymax*ky + P*Math.log(1+ky/kap), rho = (ky,w) => Xmax*w.slope + Ymax + P/(ky+kap);
+  let dEff = d, bm, N, total;
+  for (let it=0; it<60; it++){
+    const km = 5.26/dEff, a2 = k0*km*Math.tanh(km*H); bm = Math.max(a2 < km*km ? Math.sqrt(km*km-a2) : 0, .2*km);
+    total = sOf(bm, wave(bm,k0,H)); N = Math.ceil(total*1.25/Math.PI); if (N <= Ncap) break; dEff *= 1.12;
+  }
+  N = Math.min(Math.max(64, Math.ceil(N/64)*64), Math.ceil(Ncap/64)*64);
+  const ds = total/N, data = new Float32Array(N*ROWS*4), ez = new Float64Array(HNZ), step = HNX/(ROWS-1);
+  let ky = 0, w = wave(1e-9*k0,k0,H);
+  for (let j=0;j<N;j++){
+    // next sample: solve s(ky) = (j+1/2) ds by safeguarded Newton, starting from the previous sample
+    const target = (j+.5)*ds; let lo = ky, hi = bm, x = Math.min(bm, ky + (j ? ds : .5*ds)/rho(ky,w)), wx = wave(x,k0,H);
+    for (let it=0; it<30; it++){ const f = sOf(x,wx)-target; if (Math.abs(f) < 1e-7*ds) break; f < 0 ? lo = x : hi = x;
+      let xn = x - f/rho(x,wx); if (!(xn > lo && xn < hi)) xn = .5*(lo+hi); x = xn; wx = wave(x,k0,H); }
+    ky = x; w = wx;
+    const kx = w.kx, k = w.k, hx = kx*h.dx/2, sinc = hx < 1e-4 ? 1 : Math.sin(hx)/hx;    // each station cell integrated exactly along x
+    const G = Math.exp(-Math.pow(k*dEff/2,2)), pref = ds/rho(ky,w)*4/Math.PI*w.W*G*sinc, e2 = Math.exp(-2*k*H);
+    const F = z => Math.exp(k*z)*(1 - Math.exp(-2*k*(z+H)));       // sinh k(z+H)/cosh kH, up to 1/(1+e2)
+    for (let l=0;l<HNZ;l++) ez[l] = (F(-l*h.dz) - F(-(l+1)*h.dz))/(k*(1+e2));
+    let Sre=0, Sim=0; data[j*4+2]=kx; data[j*4+3]=ky;
+    for (let i=0;i<HNX;i++){
+      let a=0; const o=i*HNZ;
+      for (let l=0;l<HNZ;l++){ const dfl=h.df[o+l]; if (dfl!==0) a += dfl*ez[l]*Math.cos(ky*h.fm[o+l]); }
+      const ph = kx*(-b.L/2+(i+.5)*h.dx); Sre += a*Math.cos(ph); Sim -= a*Math.sin(ph);
+      if ((i+1)%step===0){ const o2=(((i+1)/step)*N+j)*4; data[o2]=pref*Sre; data[o2+1]=pref*Sim; data[o2+2]=kx; data[o2+3]=ky; }
+    }
+    if ((j&31)===31) yield;
+  }
+  const Fh = U/Math.sqrt(g*H);
+  return {data, N, k0, H, dEff, Fh, lamT: Fh < .999 ? 2*Math.PI/kx0 : Infinity};
+}
+function buildTable(...a){ const it = buildTableSteps(...a); let r; while (!(r = it.next()).done); return r.value; }
+// Wave-making drag from the energy carried off by the free waves (Michell's integral when the hull is vanishingly narrow and the
+// water deep). Its own quadrature, dense at small ky, so the figure does not depend on the view.
+function* waveDragSteps(h, U, H){
+  const b = h.b, k0 = g/(U*U), km = Math.max(160/b.L, 60*k0), a2 = k0*km*Math.tanh(km*H), bm = Math.sqrt(Math.max(km*km-a2, .04*km*km)), n = 2400, ez = new Float64Array(HNZ);
+  let drag = 0;
+  for (let j=0;j<n;j++){
+    const u = (j+.5)/n, ky = bm*u*u, db = 2*bm*u/n, w = wave(ky,k0,H), k = w.k, kx = w.kx, hx = kx*h.dx/2, sinc = hx < 1e-4 ? 1 : Math.sin(hx)/hx;
+    const e2 = Math.exp(-2*k*H), F = z => Math.exp(k*z)*(1 - Math.exp(-2*k*(z+H)));
+    for (let l=0;l<HNZ;l++) ez[l] = (F(-l*h.dz) - F(-(l+1)*h.dz))/(k*(1+e2));
+    let Sre=0, Sim=0;
+    for (let i=0;i<HNX;i++){ let a=0; const o=i*HNZ; for (let l=0;l<HNZ;l++){ const dfl=h.df[o+l]; if (dfl!==0) a += dfl*ez[l]*Math.cos(ky*h.fm[o+l]); }
+      const ph = kx*(-b.L/2+(i+.5)*h.dx); Sre += a*Math.cos(ph); Sim -= a*Math.sin(ph); }
+    drag += w.W*(Sre*Sre+Sim*Sim)*sinc*sinc*db;
+    if (j%120===119) yield;
+  }
+  return 4*RHO*g/Math.PI*drag;
+}
+function waveDrag(...a){ const it = waveDragSteps(...a); let r; while (!(r = it.next()).done); return r.value; }
+// Fetch-limited JONSWAP wind sea split into plane-wave components no shorter than lamMin.
+function windSea(U10, F, propAngle, lamMin){
+  const out = {n:0, kx:[], ky:[], amp:[], om:[], ph:[], Hs:0, Tp:0};
+  if (U10 < 0.5) return out;
+  const wp = Math.max(22*Math.cbrt(g*g/(U10*F)), 0.88*g/U10);
+  out.Hs = Math.min(1.6e-3*U10*Math.sqrt(F/g), 0.22*U10*U10/g); out.Tp = 2*Math.PI/wp;
+  const S = w => { const sg = w<wp?.07:.09; return Math.pow(w,-5)*Math.exp(-1.25*Math.pow(wp/w,4))*Math.pow(3.3, Math.exp(-((w-wp)*(w-wp))/(2*sg*sg*wp*wp))); };
+  const integ = (a,c,m) => { let s=0; const r=Math.pow(c/a,1/m); let w=a; for(let i=0;i<m;i++){ const w2=w*r, wm=Math.sqrt(w*w2); s+=S(wm)*(w2-w); w=w2; } return s; };
+  const lo=.6*wp, hi=14*wp, sc=out.Hs*out.Hs/16/integ(lo,hi,600), top=Math.min(hi, Math.sqrt(g*2*Math.PI/lamMin));
+  if (top <= lo*1.05) return out;
+  const n=40;
+  for (let i=0;i<n;i++){
+    const wa=lo*Math.pow(top/lo,i/n), wb=lo*Math.pow(top/lo,(i+1)/n), u=((i+.5)*0.618034)%1, u2=((i+.5)*0.754878)%1;
+    const w=wa+(wb-wa)*u2, k=w*w/g, sig=.38+.3*Math.min(1,Math.log(w/wp+1e-9)/1.6+.3);
+    const dir=propAngle+Math.max(-1.4,Math.min(1.4,sig*.55*Math.log(u/(1-u))));
+    out.kx.push(k*Math.cos(dir)); out.ky.push(k*Math.sin(dir)); out.amp.push(Math.sqrt(2*sc*integ(wa,wb,8))); out.om.push(w); out.ph.push(u2*6.2832*7);
+  }
+  out.n=n; return out;
+}
+if (typeof module !== 'undefined') module.exports = {g,KN,RHO,BOATS,shapeX,halfBreadth,hullBottom,buildHull,buildTable,buildTableSteps,windSea,solveK,wave,wakeAngle,waveDrag,HNX,HNZ,ROWS,PNX,PNZ};
+</script>
+
+<script>
+// ---------- app ----------
+const $ = id => document.getElementById(id), clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const DEF = {boat:'ferry', kn:18, depth:100, zoom:8, px:0, py:0, kelvin:false};
+const BREEZE = {kn:6, from:300, fetchKm:4.6};       // fixed light breeze rippling the surface
+const hMin = b => 1.15*b.T, depthOf = (v,b) => v >= 100 ? Infinity : hMin(b)*Math.pow(2*b.L/hMin(b), v/99);
+let st = Object.assign({}, DEF);
+const glc = $('gl'), ov = $('ov'), secC = $('sec'), pane = $('topPane');
+const gl = glc.getContext('webgl2', {antialias:false, alpha:false});
+const okFloat = gl && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+const coarse = matchMedia('(pointer:coarse)').matches, still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+const VS = `#version 300 es
+in vec2 a; out vec2 vUv; void main(){ vUv=a*.5+.5; gl_Position=vec4(a,0.,1.); }`;
+const FS_ACC = `#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uPrev, uTab, uPan;
+uniform vec4 uView; uniform int uStart, uN, uRows, uInit, uBed; uniform float uL, uK0, uEps, uH, uAmp;
+// one Rankine source (with its free-surface image): contribution to (u, du/dx, du/dy), blended toward zero at high speed
+vec3 src(float X, float Y, float r2){ float ir = inversesqrt(r2), ir3 = ir*ir*ir, ir5 = ir3*ir*ir; return (uK0/(ir+uK0))*vec3(X*ir3, ir3-3.*X*X*ir5, -3.*X*Y*ir5); }
+void main(){
+  vec2 p = uView.xy + vUv*uView.zw; vec3 acc = vec3(0.);
+  if (uInit==1){
+    vec3 db = vec3(0.);
+    for (int i=0;i<${PNX*PNZ};i++){
+      vec4 pn = texelFetch(uPan, ivec2(i,0), 0); float X = p.x-pn.x;
+      for (int s=0;s<2;s++){ float Y = p.y + (s==0?-pn.y:pn.y), R2 = X*X+Y*Y+uEps;
+        vec3 c = src(X,Y,R2+pn.z*pn.z);
+        if (uBed==1){                                   // mirror images in the bed: two pairs summed, the rest as an integral (the 2-D limit)
+          for (int m=1;m<=2;m++){ float za = 2.*float(m)*uH+pn.z, zb = 2.*float(m)*uH-pn.z; c += src(X,Y,R2+za*za) + src(X,Y,R2+zb*zb); }
+          float a = 5.*uH, s2 = sqrt(R2+a*a), gq = 1./(s2*(s2+a)), dg = -(2.*s2+a)/(2.*s2*s2*s2*(s2+a)*(s2+a));
+          c += (uK0*a/(1.+uK0*a))*uAmp/uH*vec3(X*gq, gq+2.*X*X*dg, 2.*X*Y*dg);
+        }
+        db += pn.w*.5*c; }
+    }
+    acc = -db/(3.14159265*uK0);
+  } else acc = texture(uPrev, vUv).xyz;
+  if (p.x > -.5*uL){
+    float rf = clamp((p.x+.5*uL)/uL,0.,1.)*float(uRows-1); int r0 = int(floor(rf)), r1 = min(r0+1,uRows-1); float fr = rf-float(r0);
+    for (int i=0;i<64;i++){ int j = uStart+i; if (j>=uN) break;
+      vec4 A = texelFetch(uTab, ivec2(j,r0), 0); vec2 c = mix(A.xy, texelFetch(uTab, ivec2(j,r1), 0).xy, fr);
+      float ph = 6.28318531*fract(A.z*p.x*.159154943), py = 6.28318531*fract(A.w*abs(p.y)*.159154943);
+      float cs = cos(ph), sn = sin(ph), cy = cos(py), sy = sin(py)*sign(p.y);
+      float e = c.x*cs-c.y*sn, ex = -c.x*sn-c.y*cs;
+      acc += vec3(e*cy, A.z*ex*cy, -A.w*e*sy);
+    }
+  }
+  o = vec4(clamp(acc,-200.,200.),1.);
+}`;
+const FS_SHOW = `#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uWake; uniform vec4 uView; uniform vec3 uCam;
+uniform float uL, uB, uU, uShift, uFoam, uRough, uLife, uH; uniform vec4 uW[40]; uniform float uPh[40]; uniform int uNW;
+float hash(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ float a=.5, s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p=p*2.03+17.1; a*=.5; } return s; }
+const vec3 SUN = vec3(-.42,.70,.58);
+vec3 sky(vec3 r){
+  float h = clamp(r.z,0.,1.), d = max(dot(r,SUN),0.);
+  vec3 c = mix(vec3(1.7,1.64,1.48), vec3(.3,.34,.37), pow(h,1.15));
+  c += vec3(4.6,3.9,2.7)*(exp((d-1.)/(.05+2.5*uRough))*.9 + pow(d,5.)*.35);
+  return c;
+}
+void main(){
+  vec2 p = uView.xy + vUv*uView.zw; vec3 wk = texture(uWake, vUv).xyz;
+  wk.x = max(wk.x, -uH);                               // the surface cannot go below the bed
+  float sd = p.x-.5*uL, sp = max(sd,0.), age = sp/max(uU,.1);
+  float hw = .5*uB*(.6+1.05*pow(sp/uB,.25)), lat = abs(p.y)/hw, on = smoothstep(-.1*uL,.03*uL,sd);
+  vec2 q = vec2((p.x-uShift)/(uB*.8), p.y/(uB*.14));
+  float nz = fbm(q)*.6 + fbm(q*vec2(3.1,2.6)+9.)*.4;
+  float turb = on*smoothstep(1.35,.15,lat+(nz-.5)*.5)*exp(-age/(1.3*uLife))*.8*min(uFoam*2.,1.);
+  float cover = uFoam*on*smoothstep(1.15,.25,lat+(nz-.5)*.7)*exp(-age/uLife);
+  float n2 = smoothstep(.3,.7,nz); float foam = .92*smoothstep(.3,.8,cover*(.3+1.25*n2));
+  float sl = length(wk.yz);
+  foam = max(foam, min(uFoam,1.)*smoothstep(.3,.7,sl)*smoothstep(.3,.65,vn((p-vec2(uShift,0.))/(uB*.05))));
+  vec2 ws = vec2(0.);
+  for (int i=0;i<40;i++){ if (i>=uNW) break; vec4 w = uW[i]; ws += w.xy*(w.z*cos(w.x*p.x+w.y*p.y+uPh[i])); }
+  vec2 s = wk.yz + ws*(1.-.8*turb);
+  vec3 n = normalize(vec3(-s,1.)), v = normalize(uCam-vec3(p,0.)), r = reflect(-v,n); r.z = abs(r.z);
+  float F = .02+.98*pow(clamp(1.-dot(v,n),0.,1.),5.);
+  vec3 body = mix(vec3(.030,.043,.040), vec3(.13,.16,.15), clamp(turb*1.1,0.,1.));
+  body *= clamp(1.+6.*dot(-s, SUN.xy), .6, 1.5);      // light scattered back out of the water, brighter on sun-facing slopes
+  vec3 col = body + F*sky(r);
+  col = mix(col, vec3(.4,.4,.38)*(.8+.6*nz), foam);
+  col = 1.-exp(-col*4.6);
+  o = vec4(pow(col,vec3(1./2.2)),1.);
+}`;
+
+let prog = {}, tex = {}, hull, lowTab, hiTab, sea = {n:0}, hiDone = false, dirty = true, idleAt = 0, view, t0 = performance.now(), simT = 0;
+let tasks = [], scheduled = false, cleanFrames = 0, needResize = true, needDraw = true, lost = false, glOK = false;
+let drag = {key:null, val:null}, sec = null, att = {key:null};
+const seaW = new Float32Array(160), seaPh = new Float32Array(40), secBase = document.createElement('canvas'), secIm = document.createElement('canvas');
+const physKey = () => st.boat+'|'+st.kn+'|'+st.depth;
+
+function mk(fs){ const p = gl.createProgram(); for (const [ty,src] of [[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,fs]]){ const s = gl.createShader(ty); gl.shaderSource(s,src); gl.compileShader(s); if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p,s); }
+  gl.bindAttribLocation(p,0,'a'); gl.linkProgram(p); if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS); for (let i=0;i<n;i++){ const nm = gl.getActiveUniform(p,i).name.replace('[0]',''); u[nm] = gl.getUniformLocation(p,nm); } return {p,u}; }
+function target(w,h){ const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
+  for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('float framebuffer incomplete'); return {t,f,w,h}; }
+function dataTex(old,w,h,data){ const t = old||gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,w,h,0,gl.RGBA,gl.FLOAT,data);
+  for (const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST); return t; }
+function setupGL(){
+  prog = {}; tex = {}; hull = null;
+  gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');      // must be re-enabled after a restored context
+  prog.acc = mk(FS_ACC); prog.show = mk(FS_SHOW);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vb); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+}
+function fail(e){ glOK = false; $('err').style.display = 'flex'; if (e) console.error(e); }
+function doResize(){
+  needResize = false;
+  const r = glc.getBoundingClientRect(), dpr = Math.min(devicePixelRatio||1, 2), W = Math.max(2,Math.round(r.width*dpr)), H = Math.max(2,Math.round(r.height*dpr));
+  const s = secC.getBoundingClientRect(), sw = Math.max(2,Math.round(s.width*dpr)), sh = Math.max(2,Math.round(s.height*dpr));
+  if (secC.width !== sw || secC.height !== sh){ secC.width = sw; secC.height = sh; if (sec) paintSection(); }
+  if (glc.width === W && glc.height === H && tex.fb) return;
+  glc.width = ov.width = W; glc.height = ov.height = H;
+  if (!glOK) return;
+  const hw = Math.min(W, coarse?768:1152), hh = Math.max(2,Math.round(hw*H/W)), lw = Math.max(2,Math.round(hw/3)), lh = Math.max(2,Math.round(hh/3));
+  for (const k in tex.fb||{}) { gl.deleteTexture(tex.fb[k].t); gl.deleteFramebuffer(tex.fb[k].f); }
+  tex.fb = {hA:target(hw,hh), hB:target(hw,hh), lA:target(lw,lh), lB:target(lw,lh)};
+  invalidate();
+}
+function invalidate(){ dirty = true; idleAt = performance.now()+200; tasks = []; scheduled = false; hiDone = false; cleanFrames = 0; needDraw = true; $('busy').textContent = '';
+  if (!sec || sec.key !== physKey()) $('secPane').classList.add('stale'); }
+
+function geometry(){
+  const b = BOATS[st.boat], U = Math.max(st.kn,0.5)*KN, Wv = st.zoom*b.L, Hv = Wv*glc.height/glc.width;
+  const x0 = -0.23*Wv + st.px*b.L, y0 = -Hv/2 + st.py*b.L;       // pan is stored in boat lengths
+  const h = Math.min(depthOf(st.depth,b),1e9), deep = h > 1e8, Fh = U/Math.sqrt(g*h);
+  view = {b, U, Wv, Hv, x0, y0, h, deep, Fh, Fr: U/Math.sqrt(g*b.L), amp: deep || Fh >= 1 ? 1 : 1/Math.sqrt(1-Math.pow(Math.min(Fh,.95),2)),
+    Xmax: Math.max(x0+Wv+b.L/2, .1*b.L), Ymax: Math.max(Math.abs(y0), Math.abs(y0+Hv))};
+}
+// How the hull sits. Dynamic part (att.s, att.tau) comes from the flow pressure on the hull, computed with the side view;
+// in water shallower than ~half a boat length Tuck's squat takes over the non-wave part (weight wS).
+function attitude(){
+  const b = view.b, q = hull.squat, Fh = view.Fh, wS = view.deep ? 0 : clamp((.6*b.L-view.h)/(.3*b.L),0,1);
+  if (b.plane && view.Fr > .6) return {state:'planing: not modelled', sink:()=>0};
+  if (wS > 0 && Fh >= 1) return {state:'not modelled', sink:()=>0};
+  if (att.key !== physKey()) return {state:'…', sink:()=>0, pending:true};
+  const fac = wS > 0 ? wS*Fh*Fh/Math.sqrt(1-Math.pow(Math.min(Fh,.95),2)) : 0;
+  const sink = x => att.s + att.tau*(x-q.xf) + fac*(q.cs + q.ct*(x-q.xf));
+  let deepest = 0; for (let i=0;i<=40;i++){ const x = -b.L/2+b.L*i/40; deepest = Math.max(deepest, -hullBottom(b,x,0)+sink(x)); }
+  const trim = Math.atan((sink(b.L/2)-sink(-b.L/2))/b.L)*180/Math.PI;      // positive: stern down, bow up
+  return {sink, mean: sink(q.xf), trim, ukc: view.deep ? Infinity : view.h-deepest, capped: wS > 0 && Fh > .95};
+}
+function newJob(A, B, tab, ttex){ return {src:A, dst:B, tab, ttex, pass:0, passes:tab.N/64, out:null}; }
+function stepJob(j, count){
+  const P = prog.acc; gl.useProgram(P.p); gl.disable(gl.BLEND);
+  gl.uniform4f(P.u.uView, view.x0, view.y0, view.Wv, view.Hv); gl.uniform1f(P.u.uL, view.b.L); gl.uniform1f(P.u.uK0, j.tab.k0);
+  gl.uniform1f(P.u.uH, Math.min(view.h,1e7)); gl.uniform1i(P.u.uBed, view.deep?0:1); gl.uniform1f(P.u.uAmp, view.amp);
+  gl.uniform1f(P.u.uEps, Math.pow(0.6*view.Wv/j.dst.w,2)); gl.uniform1i(P.u.uN, j.tab.N); gl.uniform1i(P.u.uRows, ROWS);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, j.ttex); gl.uniform1i(P.u.uTab,1);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tex.pan); gl.uniform1i(P.u.uPan,2);
+  for (let c=0; c<count && j.pass<j.passes; c++){
+    gl.bindFramebuffer(gl.FRAMEBUFFER, j.dst.f); gl.viewport(0,0,j.dst.w,j.dst.h);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, j.src.t); gl.uniform1i(P.u.uPrev,0);
+    gl.uniform1i(P.u.uInit, j.pass===0?1:0); gl.uniform1i(P.u.uStart, j.pass*64); gl.drawArrays(gl.TRIANGLES,0,3);
+    j.out = j.dst; const s = j.src; j.src = j.dst; j.dst = s; j.pass++;
+  }
+  return j.pass >= j.passes;
+}
+function rebuildFast(){
+  geometry(); const {b,U,Wv} = view;
+  if (!hull || hull.b !== b){ hull = buildHull(b); if (glOK) tex.pan = dataTex(tex.pan, PNX*PNZ, 1, hull.pan); }
+  if (glOK){
+    lowTab = buildTable(hull, U, Wv/tex.fb.lA.w, view.Xmax, view.Ymax, 768, view.h); tex.lowTab = dataTex(tex.lowTab, lowTab.N, ROWS, lowTab.data);
+    const j = newJob(tex.fb.lA, tex.fb.lB, lowTab, tex.lowTab); stepJob(j, 99); tex.low = j.out.t;
+  }
+  sea = windSea(BREEZE.kn*KN, BREEZE.fetchKm*1000, -BREEZE.from*Math.PI/180, Math.max(3.2*Wv/glc.width, 0.05));
+  for (let i=0;i<sea.n;i++){ seaW[i*4]=sea.kx[i]; seaW[i*4+1]=sea.ky[i]; seaW[i*4+2]=sea.amp[i]; }
+  view.lamT = view.Fh < .999 || view.deep ? 2*Math.PI/wave(1e-9*g/(U*U), g/(U*U), view.h).kx : Infinity; view.ang = wakeAngle(g/(U*U), view.h);
+  view.sq = attitude(); readouts(); drawOverlay();
+}
+function show(){
+  if (!glOK || !tex.low) return;
+  const P = prog.show, b = view.b; gl.useProgram(P.p); gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,glc.width,glc.height);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, hiDone ? tex.hi : tex.low); gl.uniform1i(P.u.uWake,0);
+  gl.uniform4f(P.u.uView, view.x0, view.y0, view.Wv, view.Hv); gl.uniform3f(P.u.uCam, view.x0+view.Wv*.5, view.y0+view.Hv*.5-0.75*view.Wv, 1.1*view.Wv);
+  gl.uniform1f(P.u.uL,b.L); gl.uniform1f(P.u.uB,b.deckB); gl.uniform1f(P.u.uU,view.U); gl.uniform1f(P.u.uShift, (view.U*simT)%(b.deckB*3276.8)); gl.uniform1f(P.u.uH, Math.min(view.h,1e7));
+  gl.uniform1f(P.u.uFoam, b.foam*clamp((view.Fr-.1)/.14,0,1.3));
+  gl.uniform1f(P.u.uLife, 22*clamp(Math.sqrt(b.L/140),.25,1.2)); gl.uniform1f(P.u.uRough, 0.003+0.00512*BREEZE.kn*KN);
+  for (let i=0;i<sea.n;i++) seaPh[i] = (sea.ph[i]-(sea.om[i]+sea.kx[i]*view.U)*simT)%6.283185307;
+  gl.uniform4fv(P.u.uW,seaW); gl.uniform1fv(P.u.uPh,seaPh); gl.uniform1i(P.u.uNW,sea.n); gl.drawArrays(gl.TRIANGLES,0,3);
+}
+
+// ---------- overlay: boat, wake wedge, scale ----------
+function drawBoat(c, b){
+  const L=b.L, hb=b.deckB/2, pts=[]; for (let i=0;i<=40;i++){ const xi=-1+2*i/40; pts.push([xi*L/2, hb*Math.pow(shapeX(b,xi),.6)]); }
+  const hullPath = k => { c.beginPath(); pts.forEach(([x,y],i)=> i?c.lineTo(x*k,y*k):c.moveTo(x*k,y*k)); for (let i=pts.length-1;i>=0;i--) c.lineTo(pts[i][0]*k,-pts[i][1]*k); c.closePath(); };
+  const R=(x,y,w,h,f)=>{ c.fillStyle=f; c.fillRect(x-w/2,y-h/2,w,h); };
+  const fill = {ferry:'#eef0ea', box:'#3b4650', grey:'#aab3b6', tug:'#2c3033', sail:'#f3f3ee', speed:'#f5f5f2', kayak:'#e3b23c'}[b.look];
+  hullPath(1); c.fillStyle=fill; c.fill();
+  if (b.look==='ferry'){ c.save(); hullPath(1); c.clip(); R(-L*.44,0,L*.13,hb*2,'#2c7a58'); R(L*.44,0,L*.13,hb*2,'#2c7a58'); R(-L*.47,0,L*.07,hb*1.3,'#3d4543'); R(L*.47,0,L*.07,hb*1.3,'#3d4543'); c.restore();
+    R(0,0,L*.7,hb*1.75,'#f7f8f4'); R(0,0,L*.62,hb*1.15,'#dfe3dc'); R(-L*.3,0,L*.05,hb*.9,'#fbfbf8'); R(L*.3,0,L*.05,hb*.9,'#fbfbf8'); R(-L*.05,0,L*.03,hb*.35,'#33403b'); R(L*.05,0,L*.03,hb*.35,'#33403b'); }
+  else if (b.look==='box'){ const cols=['#a34a3a','#3a6ea3','#c9c2a8','#4f8a5b','#b5852e']; for (let i=0;i<14;i++) R(-L*.36+i*L*.05,0,L*.043,hb*1.7,cols[i%5]); R(L*.4,0,L*.05,hb*1.6,'#eceae2'); }
+  else if (b.look==='grey'){ R(-L*.02,0,L*.36,hb*1.0,'#7d878b'); R(-L*.12,0,L*.07,hb*.6,'#596266'); R(L*.33,0,L*.2,hb*1.3,'#c3cacc'); }
+  else if (b.look==='tug'){ hullPath(.86); c.fillStyle='#8f3b2e'; c.fill(); R(-L*.12,0,L*.28,hb*1.0,'#e9e6dc'); R(-L*.04,0,L*.06,hb*.4,'#22272a'); }
+  else if (b.look==='sail'){ hullPath(.8); c.fillStyle='#d9d4c2'; c.fill(); c.strokeStyle='#fafaf7'; c.lineWidth=hb*.5; c.beginPath(); c.moveTo(-L*.12,0); c.lineTo(L*.3,hb*.5); c.stroke(); c.beginPath(); c.moveTo(-L*.14,0); c.lineTo(-L*.47,0); c.stroke(); }
+  else if (b.look==='speed'){ R(L*.1,0,L*.45,hb*1.3,'#32424c'); R(-L*.08,0,L*.05,hb*1.5,'#9fc3cf'); }
+  else if (b.look==='kayak'){ c.fillStyle='#2a2f31'; c.beginPath(); c.ellipse(L*.04,0,L*.09,hb*.6,0,0,7); c.fill(); }
+}
+function drawOverlay(){
+  const c = ov.getContext('2d'), W = ov.width, H = ov.height, k = W/view.Wv, b = view.b, dpr = W/Math.max(ov.clientWidth,1);
+  c.setTransform(1,0,0,1,0,0); c.clearRect(0,0,W,H); c.setTransform(k,0,0,-k,-view.x0*k,H+view.y0*k);
+  if (st.kelvin && view.ang < 89){ c.strokeStyle='rgba(255,255,255,.8)'; c.lineWidth=1.2*dpr/k; c.setLineDash([6*dpr/k,5*dpr/k]); const a=view.ang*Math.PI/180, d=40*view.Wv; for (const s of [1,-1]){ c.beginPath(); c.moveTo(-b.L/2,0); c.lineTo(-b.L/2+d*Math.cos(a), s*d*Math.sin(a)); c.stroke(); } c.setLineDash([]); }
+  c.shadowColor='rgba(0,0,0,.35)'; c.shadowBlur=4*dpr; drawBoat(c,b); c.shadowBlur=0;
+  c.setTransform(dpr,0,0,dpr,0,0); const w=W/dpr, h=H/dpr;
+  const nice=[.5,1,2,5,10,20,50,100,200,500,1000,2000,5000].reduce((a,v)=> v*k/dpr<=w*.24?v:a,.5), tw = nice*k/dpr;
+  c.fillStyle='rgba(9,20,25,.62)'; c.fillRect(4,h-32,Math.max(tw,44)+14,28);
+  c.fillStyle=c.strokeStyle='#f3f6f4'; c.lineWidth=1.5; c.font='500 11px "IBM Plex Mono",monospace';
+  c.beginPath(); c.moveTo(10,h-11); c.lineTo(10+tw,h-11); c.moveTo(10,h-15); c.lineTo(10,h-7); c.moveTo(10+tw,h-15); c.lineTo(10+tw,h-7); c.stroke(); c.fillText(nice+' m',12,h-18);
+  $('recentre').style.display = Math.abs(st.px) > .02 || Math.abs(st.py) > .02 || Math.abs(st.zoom-DEF.zoom) > .01 ? 'block' : 'none';
+}
+
+// ---------- side view: its own fixed window around the boat, half a length ahead of the bow to three astern ----------
+const SEC = {GX:230, GZ:26, ahead:.5, span:4.5};
+function* secTask(key){
+  const b = view.b, U = view.U, Hd = view.h, L = b.L, k0 = g/(U*U), {GX,GZ} = SEC, xs0 = -L/2-SEC.ahead*L, Ws = SEC.span*L, bed = !view.deep, amp = view.amp;
+  const it = buildTableSteps(hull, U, Ws/GX, 4*L, 0, 2048, Hd); let r; while (!(r = it.next()).done) yield; const tab = r.value, N = tab.N, d = tab.data;
+  const D = Math.min(Hd, Math.max(3*b.T, Math.min(Math.PI/k0, 0.25*L))), zs = new Float64Array(GZ);
+  for (let m=0;m<GZ;m++) zs[m] = -D*Math.pow(m/(GZ-1),1.5);
+  const dsp = new Float32Array(GX*GZ), spd = new Float32Array(GX*GZ), zeta = new Float32Array(GX), ez = new Float64Array(GZ*N), es = new Float64Array(GZ*N);
+  for (let j=0;j<N;j++){ const k=Math.hypot(d[j*4+2],d[j*4+3]), e2=Math.exp(-2*k*Hd);
+    for (let m=0;m<GZ;m++){ const a=Math.exp(k*zs[m]), c=Math.exp(-2*k*(zs[m]+Hd)); ez[m*N+j]=a*(1+c)/(1+e2); es[m*N+j]= k*Hd<1e-4 ? (zs[m]+Hd)/Hd : a*(1-c)/(1-e2); } }
+  yield;
+  const uu = new Float64Array(GZ), up = new Float64Array(GZ), ww = new Float64Array(GZ), dd = new Float64Array(GZ), pan = hull.pan, eps = Math.pow(0.02*L,2)*.05;
+  const q = hull.squat, wS = view.deep ? 0 : clamp((.6*L-Hd)/(.3*L),0,1), dxc = Ws/GX; let Fz = 0, Mz = 0;
+  for (let ix=0; ix<GX; ix++){
+    const x = xs0 + Ws*(ix+.5)/GX; uu.fill(0); up.fill(0); ww.fill(0); dd.fill(0);
+    if (x > -L/2){
+      const rf = Math.min(1,(x+L/2)/L)*(ROWS-1), r0 = Math.floor(rf), r1 = Math.min(r0+1,ROWS-1), fr = rf-r0;
+      for (let j=0;j<N;j++){ const a=(r0*N+j)*4, a1=(r1*N+j)*4, cr=d[a]+(d[a1]-d[a])*fr, ci=d[a+1]+(d[a1+1]-d[a+1])*fr, kx=d[a+2], c=Math.cos(kx*x), s=Math.sin(kx*x);
+        const e=cr*c-ci*s, eu=-(g/U)*e, ew=U*kx*(-cr*s-ci*c);
+        for (let m=0;m<GZ;m++){ const E=ez[m*N+j], Es=es[m*N+j]; dd[m]+=Es*e; uu[m]+=E*eu; ww[m]+=Es*ew; } }
+      for (let m=0;m<GZ;m++) up[m] = uu[m];
+    }
+    let zdb = 0;
+    for (let i=0;i<PNX*PNZ;i++){ const px=pan[i*4], py=pan[i*4+1], pz=pan[i*4+2], qq=pan[i*4+3]; if (qq===0) continue; const X=x-px, c=qq/(4*Math.PI);
+      // both sides of the hull are symmetric about the centreline, so one side counted twice
+      const R2 = X*X+py*py+eps, sur = z2 => { const ir=1/Math.sqrt(R2+z2); return (k0/(ir+k0))*X*ir*ir*ir; };
+      let zs_ = sur(pz*pz), tail = 0;
+      const imgs = [pz,-pz];
+      if (bed){ for (let m=1;m<=2;m++){ zs_ += sur((2*m*Hd+pz)**2) + sur((2*m*Hd-pz)**2); imgs.push(-2*m*Hd-pz, -2*m*Hd+pz, 2*m*Hd+pz, 2*m*Hd-pz); }
+        const a = 5*Hd, s2 = Math.sqrt(R2+a*a), gq = 1/(s2*(s2+a)); zs_ += (k0*a/(1+k0*a))*amp/Hd*X*gq; tail = 2*U*c*(2/Hd)*X*gq*amp; }
+      zdb += qq*zs_;
+      for (let m=0;m<GZ;m++){ let n=0; for (const zi of imgs){ const Z=zs[m]-zi, rho2=py*py+Z*Z+eps, rr=Math.sqrt(X*X+rho2), r3=rr*rr*rr, du=2*U*c*X/r3;
+          uu[m]+=du; if (n<2) up[m]+=(1-wS)*du; ww[m]+=2*U*c*Z/r3; dd[m]+=2*c*Z/rho2*(X/rr+1); n++; }
+        uu[m]+=tail; } }
+    zdb = -zdb/(Math.PI*k0); zeta[ix] = Math.max(dd[0]+zdb, -Hd);
+    for (let m=0;m<GZ;m++){ dsp[m*GX+ix] = dd[m]+zdb*Math.exp(2*zs[m]/b.T); spd[m*GX+ix] = Math.hypot(uu[m],ww[m])/U; }
+    // pressure of the flow on the hull bottom at this station: lift and trimming moment
+    const bh = halfBreadth(b,x,-1e-9);
+    if (bh > 0){ let f = 0; for (let i=0;i<4;i++){ const zh = hullBottom(b,x,(i+.5)*bh/4); let m=0; while (m<GZ-2 && zs[m+1]>zh) m++; const t=clamp((zs[m]-zh)/(zs[m]-zs[m+1]),0,1); f += -(U/g)*(up[m]*(1-t)+up[m+1]*t)*2*bh/4; }
+      Fz += f*dxc; Mz += f*(x-q.xf)*dxc; }
+    if ((ix&3)===3) yield;
+  }
+  let rms=0, cnt=0; for (let ix=0;ix<GX;ix++){ const x=xs0+Ws*(ix+.5)/GX; if (x>L*.8){ rms+=zeta[ix]*zeta[ix]; cnt++; } } rms=Math.sqrt(rms/Math.max(cnt,1));
+  att = {key, s:-Fz/q.Aw, tau:-Mz/q.IL};
+  sec = {key, b, U, D, zs, dsp, spd, zeta, rms, bed: bed && Hd<=D*1.0001, xs0, Ws, Fh: view.Fh, lines:[]};
+  view.sq = attitude(); paintSection(); readouts(); needDraw = true;
+}
+const LOOK = {   // side profile above the deck, metres: freeboard, then boxes [from, to (fractions of length), bottom, top, colour]
+  ferry:{fb:5.5, hull:'#e9ece6', box:[[.08,.92,0,5,'#f6f7f3'],[.14,.86,5,8.5,'#e3e7e0'],[.12,.19,8.5,11.5,'#f6f7f3'],[.81,.88,8.5,11.5,'#f6f7f3'],[.46,.49,8.5,13,'#33403b'],[.51,.54,8.5,13,'#33403b']]},
+  box:{fb:9, hull:'#3b4650', box:[...Array.from({length:13},(_,i)=>[.07+i*.055,.12+i*.055,0,8+(i%3)*3,['#a34a3a','#3a6ea3','#c9c2a8','#4f8a5b','#b5852e'][i%5]]),[.82,.88,0,24,'#eceae2']]},
+  grey:{fb:6, hull:'#aab3b6', box:[[.3,.62,0,6,'#7d878b'],[.36,.44,6,13,'#596266'],[.4,.41,13,22,'#596266'],[.52,.57,6,11,'#596266']]},
+  tug:{fb:2, hull:'#2c3033', box:[[.22,.5,0,3.5,'#e9e6dc'],[.27,.4,3.5,6,'#e9e6dc'],[.44,.5,3.5,7.5,'#8f3b2e']]},
+  sail:{fb:1, hull:'#f3f3ee', box:[[.42,.435,0,13,'#f3f3ee']], sails:true},
+  speed:{fb:.7, hull:'#f5f5f2', box:[[.38,.46,0,.7,'#9fc3cf'],[.46,.9,0,.25,'#32424c']]},
+  kayak:{fb:.2, hull:'#e3b23c', box:[[.5,.54,0,.55,'#2a2f31']], head:true}
+};
+function paintSection(){
+  if (!sec) return; const W = secC.width, H = secC.height, dpr = W/Math.max(secC.clientWidth,1), b = sec.b, L = b.L, {GX,GZ} = SEC, {D,zs,dsp,spd,zeta,xs0,Ws} = sec, lk = LOOK[b.look];
+  if (secBase.width !== W || secBase.height !== H){ secBase.width = W; secBase.height = H; } const c = secBase.getContext('2d');
+  const bedPx = sec.bed?9*dpr:4*dpr, ys = Math.round(.36*H), sz = (H-ys-bedPx)/D, Y = z => ys - z*sz, Xp = x => (x-xs0)/Ws*W, yBed = H-bedPx;
+  const hTot = lk.fb + Math.max(...lk.box.map(q=>q[3])), su = Math.min(sz, (ys-16*dpr)/hTot), fbPx = lk.fb*su;
+  const E = [1,2,5,10,20,50,100,200].reduce((a,v)=> v*sec.rms*sz <= 5*dpr ? v : a, 1), M = Math.min(15*dpr, .7*fbPx)/sz, soft = v => M*Math.tanh(E*v/M);
+  const sq = sec.key === physKey() && view.sq && !view.sq.state ? view.sq : {sink:()=>0}, sk = sq.sink;
+  let smax = 1e-9; for (let i=0;i<=20;i++) smax = Math.max(smax, Math.abs(sk(-L/2+L*i/20)));
+  const aground = sq.ukc !== undefined && sq.ukc <= 0, A = aground ? 1 : [1,2,5,10,20].reduce((a,v)=> v <= E && v*smax*sz <= 9*dpr && v*smax < .3*b.T ? v : a, 1), sink = x => A*sk(x);
+  const gsky = c.createLinearGradient(0,0,0,ys); gsky.addColorStop(0,'#aeb8b4'); gsky.addColorStop(1,'#cfd2c6'); c.fillStyle=gsky; c.fillRect(0,0,W,H);
+  // water speed field, warped to follow the drawn surface
+  if (secIm.width !== GX){ secIm.width = GX; secIm.height = 64; } const ic = secIm.getContext('2d'), id = ic.createImageData(GX,64);
+  for (let iy=0; iy<64; iy++){ const z=-D*(iy+.5)/64; let m=0; while (m<GZ-2 && zs[m+1]>z) m++; const f=(zs[m]-z)/(zs[m]-zs[m+1]);
+    for (let ix=0; ix<GX; ix++){ const s=spd[m*GX+ix]*(1-f)+spd[(m+1)*GX+ix]*f, a=Math.min(1,Math.sqrt(s/.25)), o=(iy*GX+ix)*4;
+      id.data[o]=18+a*215; id.data[o+1]=52+a*150; id.data[o+2]=62+a*40; id.data[o+3]=255; } }
+  ic.putImageData(id,0,0); c.imageSmoothingEnabled=true;
+  const cw = W/GX; for (let ix=0; ix<GX; ix++){ const top = Y(soft(zeta[ix])); c.drawImage(secIm, ix,0,1,64, ix*cw, top, cw+1, yBed-top); }
+  c.fillStyle = sec.bed ? '#8c7a5c' : '#0b161b'; c.fillRect(0,yBed,W,bedPx); if (sec.bed){ c.fillStyle='#6f6047'; c.fillRect(0,yBed,W,1.5*dpr); }
+  // hull: keel line from the hull shape, sunk and tilted; raked bow, rudder and propeller at the stern
+  const xs=[]; for (let i=0;i<=80;i++) xs.push(-L/2+L*i/80);
+  const keel = x => { const z = hullBottom(b,x,0); return z < 0 ? Math.max(z - sink(x), -D) : -sink(x); }, deckY = x => ys - fbPx + sink(x)*sz;
+  const xa = Xp(-L/2), xb = Xp(L/2), wpx = xb-xa, rake = Math.min(.05*wpx, .8*fbPx), sternRake = b.look==='ferry' ? rake : b.tr ? 0 : .4*rake;
+  const xr = L*.44, ry = Y(keel(xr)), rh = Math.max(4*dpr, .28*b.T*sz);
+  if (b.look !== 'kayak'){ c.fillStyle='#1d2528'; c.fillRect(Xp(xr), ry-1, Math.max(2*dpr,.012*wpx), Math.min(rh, yBed-ry)); c.beginPath(); c.arc(Xp(xr)-Math.max(3*dpr,.014*wpx), ry+Math.min(rh,yBed-ry)*.45, Math.max(1.6*dpr,.3*rh), 0, 7); c.fill(); }
+  if (b.look === 'sail'){ c.fillStyle='#39464b'; const kx0 = Xp(-.05*L), kx1 = Xp(.12*L), ky = Y(keel(.03*L)); c.beginPath(); c.moveTo(kx0,ky-1); c.lineTo(kx1,ky-1); c.lineTo(Xp(.1*L), Math.min(ky+1.1*sz, yBed)); c.lineTo(Xp(.0*L), Math.min(ky+1.1*sz, yBed)); c.closePath(); c.fill(); }
+  c.beginPath(); c.moveTo(xa-rake, deckY(-L/2)); xs.forEach(x=>c.lineTo(Xp(x),Y(keel(x)))); c.lineTo(xb+sternRake, deckY(L/2)); c.closePath(); c.fillStyle = lk.hull; c.fill();
+  c.strokeStyle='#b23a2c'; c.lineWidth=2*dpr; c.beginPath(); c.moveTo(xa, ys+sink(-L/2)*sz); c.lineTo(xb, ys+sink(L/2)*sz); c.stroke();      // waterline at rest
+  if (b.look==='ferry'){ c.fillStyle='#2c7a58'; c.beginPath(); c.moveTo(xa-rake,deckY(-L/2)); c.lineTo(xb+sternRake,deckY(L/2)); c.lineTo(xb+sternRake,deckY(L/2)+3*dpr); c.lineTo(xa-rake,deckY(-L/2)+3*dpr); c.fill(); }
+  for (const [f0,f1,h0,h1,col] of lk.box){ const xm = -L/2+L*(f0+f1)/2, top = deckY(xm); c.fillStyle = col; c.fillRect(xa+wpx*f0, top-h1*su, Math.max(wpx*(f1-f0),1.5*dpr), (h1-h0)*su); }
+  if (lk.sails){ const top = deckY(0); c.fillStyle='rgba(250,250,247,.92)'; c.beginPath(); c.moveTo(xa+wpx*.44,top-12.6*su); c.lineTo(xa+wpx*.44,top-1.3*su); c.lineTo(xa+wpx*.85,top-1.3*su); c.closePath(); c.fill(); c.beginPath(); c.moveTo(xa+wpx*.415,top-11.7*su); c.lineTo(xa+wpx*.415,top-.9*su); c.lineTo(xa+wpx*.04,top-.9*su); c.closePath(); c.fill(); }
+  if (lk.head){ c.fillStyle='#2a2f31'; c.beginPath(); c.arc(xa+wpx*.52, deckY(0)-.75*su, Math.max(2*dpr,.17*su), 0, 7); c.fill(); }
+  if (aground){ c.fillStyle='#ff6b57'; c.fillRect(xa, yBed-1.5*dpr, wpx, 3*dpr); }
+  // flow lines: clamped at the bed, hidden inside the hull, no stubs
+  sec.lines=[];
+  for (const m of [0,5,8,11,14,17,20,23]){ const pts=new Float32Array(GX);
+    for (let ix=0;ix<GX;ix++){ const x=xs0+Ws*(ix+.5)/GX, hid = Math.abs(x)<L/2 && zs[m] > keel(x)-.02*D; pts[ix] = hid ? NaN : Math.min(Y(zs[m]+soft(m?dsp[m*GX+ix]:zeta[ix])), yBed-dpr); }
+    for (let ix=0;ix<GX;ix++) if (pts[ix]===pts[ix]){ let e=ix; while (e<GX && pts[e]===pts[e]) e++; if (e-ix<4) for (let i=ix;i<e;i++) pts[i]=NaN; ix=e; }
+    c.strokeStyle = m? 'rgba(235,243,240,.5)':'#f4f7f5'; c.lineWidth = m?dpr:1.8*dpr; c.beginPath();
+    let pen=false; for (let ix=0;ix<GX;ix++){ if (pts[ix]!==pts[ix]){ pen=false; continue; } const px=(ix+.5)*cw; pen?c.lineTo(px,pts[ix]):c.moveTo(px,pts[ix]); pen=true; } c.stroke(); sec.lines.push(pts); }
+  // labels: ends of the boat, heading, depth ticks, warnings
+  const chip = (t,x,y,al,col) => { c.font=`500 ${10.5*dpr}px "IBM Plex Mono",monospace`; const w=c.measureText(t).width+8*dpr, x0 = al==='right'?x-w:al==='center'?x-w/2:x; c.fillStyle='rgba(9,20,25,.7)'; c.fillRect(x0,y-10*dpr,w,14*dpr); c.fillStyle=col||'#eef3f1'; c.textAlign='left'; c.fillText(t,x0+4*dpr,y+.5*dpr); };
+  chip('← bow', xa-rake, 13*dpr, 'center'); chip('stern', xb, 13*dpr, 'center');
+  const stp=[.1,.2,.5,1,2,5,10,20,50].find(v=>v*sz>=28*dpr)||50; for (let z=stp; z<D*.97; z+=stp){ c.fillStyle='rgba(235,243,240,.8)'; c.fillRect(W-5*dpr,Y(-z),5*dpr,dpr); chip((stp<1?z.toFixed(1):z)+' m', W-7*dpr, Y(-z)+4*dpr, 'right'); }
+  sec.dotEnd = W-46*dpr;
+  if (sec.Fh > .95 && sec.Fh < 1.05) chip('near the wave-speed limit: heights unreliable', W/2, H-bedPx-8*dpr, 'center', '#ffd9a0');
+  if (aground) chip('aground', (xa+xb)/2, yBed-8*dpr, 'center', '#ff9a8a');
+  sec.cw = cw; $('secPane').classList.toggle('stale', sec.key !== physKey());
+  const stretch = sz/(W/Ws);
+  $('secNote').innerHTML = `<i></i>still water to ¼ of boat speed · depth stretched ×${stretch<3?stretch.toFixed(1):Math.round(stretch)} · wave height ×${E}`+(A>1?` · sinkage and tilt ×${A}`:'');
+}
+function animSection(){
+  if (!sec) return; const c = secC.getContext('2d'), W = secC.width, H = secC.height, dpr = W/Math.max(secC.clientWidth,1); c.drawImage(secBase,0,0,W,H);
+  const gap = sec.Ws/18, off = (sec.U*simT)%gap; c.fillStyle='#fff';
+  for (const pts of sec.lines) for (let x=sec.xs0+off; x<sec.xs0+sec.Ws; x+=gap){ const f=(x-sec.xs0)/sec.Ws*SEC.GX-.5, i=clamp(Math.floor(f),0,SEC.GX-2), y=pts[i]+(pts[i+1]-pts[i])*(f-i), px=(f+.5)*sec.cw; if (y===y && px<sec.dotEnd){ c.beginPath(); c.arc(px,y,1.7*dpr,0,7); c.fill(); } }
+}
+
+// ---------- background work, a few milliseconds per frame ----------
+function* hiTask(){
+  $('busy').textContent = 'refining…'; const A = tex.fb.hA;
+  const it = buildTableSteps(hull, view.U, view.Wv/A.w, view.Xmax, view.Ymax, 4096, view.h); let r; while (!(r = it.next()).done) yield;
+  hiTab = r.value; tex.hiTab = dataTex(tex.hiTab, hiTab.N, ROWS, hiTab.data);
+  const j = newJob(tex.fb.hA, tex.fb.hB, hiTab, tex.hiTab); while (!stepJob(j, coarse?2:4)) yield 'frame';
+  tex.hi = j.out.t; hiDone = true; needDraw = true; $('busy').textContent = '';
+}
+function* dragTask(key){ const it = waveDragSteps(hull, view.U, view.h); let r; while (!(r = it.next()).done) yield; drag = {key, val:r.value}; readouts(); }
+function pump(){ const t = performance.now(); while (tasks.length){ const r = tasks[0].next(); if (r.done){ tasks.shift(); continue; } if (r.value === 'frame' || performance.now()-t > 7) break; } }
+
+// ---------- readouts ----------
+const fmtLen = v => Math.abs(v) < .995 ? Math.round(v*100)+' cm' : v.toFixed(2)+' m';
+function readouts(){
+  const b = view.b, U = view.U, key = physKey(), sq = view.sq, deep = view.deep, Fh = view.Fh, near = !deep && Fh > .95 && Fh < 1.05;
+  $('sFr').textContent = view.Fr.toFixed(2); $('sFh').textContent = deep ? '–' : Fh.toFixed(2);
+  $('sAng').textContent = view.ang.toFixed(1)+'°'; $('sLam').textContent = view.lamT===Infinity ? 'none' : (view.lamT<10?view.lamT.toFixed(1):Math.round(view.lamT))+' m';
+  const R = drag.key === key ? drag.val : null, P = R*U;
+  $('sDrag').textContent = R===null ? '…' : near ? 'unreliable here' : '≈ '+(R>=1e4?(R/1e3).toFixed(0)+' kN':R>=100?(R/1e3).toFixed(2)+' kN':R.toFixed(1)+' N')+' · '+(P>=1e6?(P/1e6).toFixed(1)+' MW':P>=1e3?(P/1e3).toFixed(0)+' kW':P.toFixed(0)+' W');
+  const agr = !sq.state && sq.ukc <= 0, trimTxt = sq.state ? sq.state : Math.abs(sq.trim) < .03 ? 'level' : Math.abs(sq.trim).toFixed(Math.abs(sq.trim)<1?2:1)+'° '+(sq.trim>0?'bow up':'bow down');
+  $('sSink').textContent = sq.state ? sq.state : (sq.capped?'≥ ':'')+(sq.mean < 0 ? 'rises '+fmtLen(-sq.mean) : fmtLen(sq.mean));
+  $('sTrim').textContent = trimTxt;
+  $('sUkc').textContent = deep ? '–' : sq.state ? sq.state : agr ? 'aground' : fmtLen(sq.ukc); $('sUkc').classList.toggle('bad', agr);
+  $('oSpeed').textContent = st.kn.toFixed(1)+' kn · '+U.toFixed(1)+' m/s';
+  const dTxt = deep ? 'deep' : (view.h<10?view.h.toFixed(1):Math.round(view.h))+' m'; $('oDepth').textContent = dTxt;
+  const crit = Math.sqrt(g*view.h)/KN;
+  $('depthInfo').textContent = deep ? 'No bottom effect. Slide left to bring the seabed up.' :
+    Fh < .7 ? `Waves here can travel up to ${crit.toFixed(1)} kn. The boat is well under that, so the wake is close to its deep-water shape.` :
+    Fh < .95 ? `Waves here can travel up to ${crit.toFixed(1)} kn. The boat is close to that: the wake widens and the following waves stretch.` :
+    Fh < 1.05 ? `The boat is at the fastest speed waves can travel here (${crit.toFixed(1)} kn). Linear theory overstates heights and drag at this point.` :
+    `The boat outruns every wave this water can carry (limit ${crit.toFixed(1)} kn). The following waves are gone and the wake narrows into a V.`;
+  if (agr) $('depthInfo').textContent += ' At this speed the hull sinks onto the bed: it would run aground.';
+  const live = $('live'); live.classList.toggle('bad', agr);
+  live.textContent = (deep ? 'Deep water' : 'Depth Fr '+Fh.toFixed(2)) + ' · ' + (sq.state ? (sq.state==='…' ? 'working…' : 'sinkage '+sq.state) : (sq.mean<0?'rises ':'sits ')+fmtLen(Math.abs(sq.mean))+(sq.mean<0?'':' lower')+' · '+trimTxt+(deep?'':' · '+(agr?'aground':fmtLen(sq.ukc)+' under keel')));
+  $('oZoom').textContent = Math.round(view.Wv)+' m';
+  const m = hull.vol*RHO/1000; $('boatInfo').textContent = `${b.L} m long, ${b.B} m waterline beam, ${b.T} m draft. Model hull displaces ${m>=10?Math.round(m).toLocaleString():m.toFixed(2)} t.`;
+  $('speed').setAttribute('aria-valuetext', st.kn+' knots'); $('depth').setAttribute('aria-valuetext', dTxt); $('zoom').setAttribute('aria-valuetext', Math.round(view.Wv)+' metres');
+  pane.setAttribute('aria-label', `Top view of the wake: ${b.name} at ${st.kn} knots, ${deep?'deep water':'water '+dTxt+' deep'}. Wake wedge half-angle ${view.ang.toFixed(1)} degrees.`);
+  $('secPane').setAttribute('aria-label', `Side view of the hull in the water. ${sq.state ? 'Sinkage '+sq.state : 'Hull sits '+fmtLen(sq.mean)+' lower, '+trimTxt}.`);
+}
+function syncInputs(){ const b = BOATS[st.boat]; $('boat').value = st.boat; $('speed').max = b.max; $('speed').value = st.kn; $('depth').value = st.depth; $('zoom').value = st.zoom; $('kelvin').checked = st.kelvin; }
+function sanitize(s){
+  const o = Object.assign({}, DEF); if (!s || typeof s !== 'object') return o;
+  if (typeof s.boat === 'string' && BOATS[s.boat]) o.boat = s.boat; const b = BOATS[o.boat], num = (v,d,a,z) => typeof v === 'number' && isFinite(v) ? clamp(v,a,z) : d;
+  o.kn = num(s.kn, b.kn, 1, b.max); o.depth = Math.round(num(s.depth, 100, 0, 100)); o.zoom = num(s.zoom, 8, 1.5, 30); o.px = num(s.px, 0, -40, 40); o.py = num(s.py, 0, -40, 40); o.kelvin = s.kelvin === true; return o;
+}
+function bind(){
+  for (const k in BOATS){ const o = document.createElement('option'); o.value = k; o.textContent = BOATS[k].name; $('boat').append(o); }
+  $('boat').addEventListener('change', e => { const old = BOATS[st.boat], h = depthOf(st.depth, old); st.boat = e.target.value; const b = BOATS[st.boat]; st.kn = b.kn;
+    if (st.depth < 100) st.depth = clamp(Math.round(99*Math.log(h/hMin(b))/Math.log(2*b.L/hMin(b))), 0, 99);       // keep the depth in metres
+    syncInputs(); invalidate(); });
+  for (const [id,key] of [['speed','kn'],['depth','depth'],['zoom','zoom']]) $(id).addEventListener('input', e => { st[key] = +e.target.value; invalidate(); });
+  $('kelvin').addEventListener('change', e => { st.kelvin = e.target.checked; drawOverlay(); });
+  const recentre = () => { st.px = st.py = 0; st.zoom = DEF.zoom; syncInputs(); invalidate(); };
+  $('recentre').addEventListener('click', recentre);
+  // two-finger zoom and pan (one finger still scrolls the page); mouse drag and ctrl-wheel on desktop; keys when focused
+  let g0 = null, m0 = null;
+  const zoomAbout = (cx, cy, factor, dxPx, dyPx) => {          // keep the water under (cx,cy) under the fingers; works from st, not the last drawn frame
+    const r = pane.getBoundingClientRect(), b = BOATS[st.boat], a = r.height/r.width, W0 = st.zoom*b.L;
+    const wx = (st.px-.23*st.zoom)*b.L + cx/r.width*W0, wy = st.py*b.L + (.5-cy/r.height)*W0*a;
+    st.zoom = clamp(st.zoom*factor, 1.5, 30); const W1 = st.zoom*b.L, nx = cx+dxPx, ny = cy+dyPx;
+    st.px = clamp((wx - nx/r.width*W1)/b.L + .23*st.zoom, -40, 40); st.py = clamp((wy - (.5-ny/r.height)*W1*a)/b.L, -40, 40);
+    $('zoom').value = st.zoom; invalidate();
+  };
+  const grab = e => { const r = pane.getBoundingClientRect(), a = e.touches[0], c = e.touches[1]; return {x:(a.clientX+c.clientX)/2-r.left, y:(a.clientY+c.clientY)/2-r.top, d:Math.hypot(a.clientX-c.clientX, a.clientY-c.clientY)}; };
+  const regrab = e => { g0 = e.touches.length === 2 ? grab(e) : null; };
+  pane.addEventListener('touchstart', e => { regrab(e); if (g0 && e.cancelable) e.preventDefault(); }, {passive:false});
+  pane.addEventListener('touchmove', e => { if (e.touches.length !== 2 || !g0 || !e.cancelable) return; e.preventDefault(); const g1 = grab(e); zoomAbout(g0.x, g0.y, g0.d/Math.max(g1.d,1), g1.x-g0.x, g1.y-g0.y); g0 = g1;
+    $('hint').style.display = 'none'; try { localStorage.setItem('wake-hint','1'); } catch (_){} }, {passive:false});
+  pane.addEventListener('touchend', regrab); pane.addEventListener('touchcancel', regrab);
+  for (const t of ['gesturestart','gesturechange']) pane.addEventListener(t, e => e.preventDefault());
+  pane.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const r = pane.getBoundingClientRect(); zoomAbout(e.clientX-r.left, e.clientY-r.top, Math.exp(e.deltaY*.01), 0, 0); }, {passive:false});
+  pane.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && e.button === 0 && e.target !== $('recentre')){ m0 = {x:e.clientX, y:e.clientY}; pane.setPointerCapture(e.pointerId); } });
+  pane.addEventListener('pointermove', e => { if (!m0 || e.pointerType !== 'mouse') return; if (!(e.buttons&1)){ m0 = null; return; } const r = pane.getBoundingClientRect(); zoomAbout(m0.x-r.left, m0.y-r.top, 1, e.clientX-m0.x, e.clientY-m0.y); m0 = {x:e.clientX, y:e.clientY}; });
+  for (const t of ['pointerup','pointercancel']) pane.addEventListener(t, () => { m0 = null; });
+  pane.addEventListener('keydown', e => { const r = pane.getBoundingClientRect(), cx = r.width/2, cy = r.height/2, s = 40, k = e.key;
+    if (k === 'ArrowLeft') zoomAbout(cx,cy,1,s,0); else if (k === 'ArrowRight') zoomAbout(cx,cy,1,-s,0); else if (k === 'ArrowUp') zoomAbout(cx,cy,1,0,s); else if (k === 'ArrowDown') zoomAbout(cx,cy,1,0,-s);
+    else if (k === '+' || k === '=') zoomAbout(cx,cy,.8,0,0); else if (k === '-' || k === '_') zoomAbout(cx,cy,1.25,0,0); else if (k === '0') recentre(); else return; e.preventDefault(); });
+  let seen = false; try { seen = !!localStorage.getItem('wake-hint'); } catch (_){}
+  if (coarse && !seen) $('hint').style.display = 'block';
+  new ResizeObserver(() => { needResize = true; }).observe(pane); new ResizeObserver(() => { needResize = true; }).observe($('secPane'));
+  glc.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; tasks = []; });
+  glc.addEventListener('webglcontextrestored', () => { try { setupGL(); glOK = true; lost = false; $('err').style.display = 'none'; needResize = true; } catch (err){ fail(err); } });
+  window.claude?.hot?.snapshot(() => st);
+}
+function frame(now){
+  requestAnimationFrame(frame);
+  if (lost) return;
+  try {
+    if (needResize) doResize();
+    if (!still) simT = (now - t0)/1000;
+    if (dirty){ dirty = false; rebuildFast(); cleanFrames = 0; } else cleanFrames++;
+    if (!scheduled && cleanFrames >= 2 && now > idleAt){ scheduled = true; const key = physKey(); tasks = [];
+      if (glOK) tasks.push(hiTask()); if (drag.key !== key) tasks.push(dragTask(key)); if (!sec || sec.key !== key) tasks.push(secTask(key)); }
+    pump();
+    if (!still || needDraw){ needDraw = false; show(); animSection(); }
+  } catch (err){ if (glOK) fail(err); else console.error(err); tasks = []; }
+}
+function start(saved){
+  st = sanitize(saved); bind(); syncInputs();
+  if (gl && okFloat){ try { setupGL(); glOK = true; } catch (err){ fail(err); } } else fail();
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
