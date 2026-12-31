@@ -30,49 +30,112 @@ html, body {
 /* ===== Floating Control Panel ===== */
 #controlPanel {
   position: absolute; top: 12px; left: 12px;
-  background: rgba(20, 20, 30, 0.92); border: 1px solid #333; border-radius: 8px;
-  padding: 14px 16px; width: 260px; z-index: 100;
+  background: rgba(20, 20, 30, 0.94); border: 1px solid #333; border-radius: 8px;
+  padding: 12px 14px 6px; width: 260px; z-index: 100;
   box-shadow: 0 4px 20px rgba(0,0,0,0.6);
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   touch-action: manipulation;
   display: flex; flex-direction: column;
-  max-height: calc(100% - 76px); overflow-y: auto;   /* leaves the readout visible below the panel */
+  max-height: calc(100% - 96px); overflow-y: auto;   /* leaves the readout visible below the panel */
 }
 #controlPanel > * { flex: 0 0 auto; }
-#controlPanel h2 { font-size: 15px; margin-bottom: 10px; color: #8cf; letter-spacing: 0.5px; order: 0; }
-#controlPanel .section { margin-bottom: 12px; }
-#controlPanel .sec-tx, #controlPanel .sec-rx, #controlPanel .sec-env { order: 1; }
-#controlPanel select { width: 100%; margin-bottom: 8px; padding: 6px 8px; min-height: 32px; background: #1a2a3a; color: #acd; border: 1px solid #334; border-radius: 4px; font: inherit; font-size: 13px; }
-#controlPanel .check-row { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px; }
-#controlPanel .check-row input { width: 18px; height: 18px; accent-color: #4af; }
-#controlPanel .param-note { font-size: 11px; color: #778; margin: 2px 0 8px; }
-#controlPanel .param-note span { color: #8cf; }
+#controlPanel h2 { font-size: 15px; margin-bottom: 8px; color: #8cf; letter-spacing: 0.5px; order: 0; display: flex; align-items: center; justify-content: space-between; }
+#btnMinPanel { background: none; border: 1px solid #445; color: #acd; border-radius: 4px; width: 24px; height: 22px; font-size: 14px; line-height: 1; cursor: pointer; font-family: inherit; }
+#controlPanel.min > :not(h2) { display: none; }
+#controlPanel.min h2 { margin-bottom: 6px; }
+#controlPanel .section { margin-bottom: 8px; }
+#controlPanel .sec-tx { order: 1; }
 #controlPanel .sec-buildings { order: 2; }
 #controlPanel .sec-display { order: 3; }
-#controlPanel .sec-help { order: 4; font-size: 11px; color: #556; }
-#controlPanel .section-title { font-size: 11px; text-transform: uppercase; color: #667; margin-bottom: 6px; letter-spacing: 1px; }
-#controlPanel label { display: block; margin-bottom: 4px; color: #aaa; font-size: 12px; }
+#controlPanel .sec-probes { order: 4; }
+#controlPanel .sec-ant { order: 5; }
+#controlPanel .sec-env { order: 6; }
+#controlPanel .sec-help { order: 7; font-size: 12px; color: #b4bac6; line-height: 1.45; }
+#controlPanel .sec-about { order: 8; font-size: 12px; color: #b4bac6; line-height: 1.45; }
+#controlPanel .sec-about p { margin: 0 0 7px; -webkit-user-select: text; user-select: text; }
+#controlPanel select {
+  width: 100%; margin-bottom: 6px; padding: 5px 24px 5px 8px; min-height: 32px; color: #cfe2f2; border: 1px solid #456; border-radius: 4px; font: inherit; font-size: 13px;
+  -webkit-appearance: none; appearance: none; text-overflow: ellipsis;
+  background: #1a2a3a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%238cf'/%3E%3C/svg%3E") no-repeat right 8px center;
+}
+#controlPanel select option { background: #1a2a3a; color: #cfe2f2; }
+#controlPanel .two-col { display: flex; gap: 8px; }
+#controlPanel .two-col > * { flex: 1 1 0; min-width: 0; }
+#controlPanel .two-col > .mbtn { flex: 0 0 auto; align-self: center; }
+#controlPanel .two-col { align-items: center; }
+#controlPanel .two-col.wide-first > :first-child { flex-grow: 1.5; }
+#controlPanel .check-row { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 2px; color: #c4c8d0; white-space: nowrap; }
+#controlPanel .check-row input { width: 18px; height: 18px; accent-color: #4af; flex: 0 0 auto; }
+#controlPanel .param-note { font-size: 11.5px; color: #a6adba; margin: 2px 0 6px; line-height: 1.35; }
+#controlPanel .param-note span { color: #8cf; }
+#controlPanel .section-title, #controlPanel summary {
+  font-size: 11px; text-transform: uppercase; color: #a9b4c6; margin-bottom: 6px; letter-spacing: 1px;
+}
+#controlPanel summary { cursor: pointer; list-style: none; padding: 5px 0 4px; border-top: 1px solid #2a2f3c; display: flex; align-items: center; justify-content: space-between; }
+#controlPanel summary::-webkit-details-marker { display: none; }
+#controlPanel summary::after { content: '\25B8'; color: #8cf; font-size: 12px; }
+#controlPanel details[open] > summary::after { content: '\25BE'; }
+#controlPanel details:not([open]) > summary { margin-bottom: 0; }
+#controlPanel label { display: block; margin-bottom: 2px; color: #c4c8d0; font-size: 12px; }
 #controlPanel input[type="range"] { width: 100%; accent-color: #4af; }
-#controlPanel .slider-row { display: flex; align-items: center; gap: 8px; }
-#controlPanel .slider-row span { min-width: 55px; text-align: right; color: #8cf; font-weight: bold; font-size: 12px; }
+#controlPanel .slider-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+#controlPanel .slider-row > label { flex: 1 0 100%; margin-bottom: 0; }
+#controlPanel .slider-row > input[type="range"], #controlPanel .slider-row > .dual { flex: 1 1 60px; width: auto; min-width: 0; }
+#controlPanel .slider-row span.v { flex: 0 0 auto; min-width: 54px; text-align: right; color: #8cf; font-weight: bold; font-size: 12px; }
+#controlPanel .slider-row span.v.lo { min-width: 34px; text-align: left; }
+#controlPanel .slider-row span.v.hi { min-width: 34px; }
+#controlPanel .range-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+#controlPanel .range-head label { margin: 0; }
+#controlPanel .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+
+/* Dual-thumb range: two native sliders stacked on one track */
+.dual { position: relative; height: 28px; }
+.dual .track { position: absolute; left: 0; right: 0; top: 12px; height: 4px; background: #3a4052; border-radius: 2px; }
+.dual .fill { position: absolute; top: 12px; height: 4px; background: #4af; border-radius: 2px; }
+.dual input[type="range"] {
+  -webkit-appearance: none; appearance: none; position: absolute; left: 0; top: 0; width: 100%; height: 28px; margin: 0;
+  background: transparent; pointer-events: none; min-height: 0;
+}
+.dual input[type="range"]::-webkit-slider-runnable-track { height: 28px; background: transparent; }
+.dual input[type="range"]::-moz-range-track { height: 28px; background: transparent; }
+.dual input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; pointer-events: auto; width: 22px; height: 22px; margin-top: 3px;
+  border-radius: 50%; background: #4af; border: 2px solid #fff; cursor: pointer;
+}
+.dual input[type="range"]::-moz-range-thumb {
+  pointer-events: auto; width: 18px; height: 18px; border-radius: 50%; background: #4af; border: 2px solid #fff; cursor: pointer;
+}
 
 /* Buttons */
-.btn {
+.btn, .mbtn {
   display: inline-block; padding: 6px 12px; margin: 3px 2px;
-  background: #1a2a3a; border: 1px solid #334; border-radius: 4px;
-  color: #acd; cursor: pointer; font-size: 12px; font-family: inherit; transition: all 0.15s;
+  background: #1a2a3a; border: 1px solid #456; border-radius: 4px;
+  color: #cfe2f2; cursor: pointer; font-size: 12px; font-family: inherit; transition: all 0.15s;
   -webkit-appearance: none; appearance: none; touch-action: manipulation;
 }
-.btn.active { background: #1a3a5a; border-color: #4af; color: #4af; }
-.btn.danger { border-color: #a44; color: #f88; }
-.btn:disabled { opacity: 0.45; cursor: default; }
+.mbtn { margin: 0; padding: 5px 10px; }
+.btn.active, .mbtn.active { background: #1a3a5a; border-color: #4af; color: #6cf; }
+.btn.danger { border-color: #c55; color: #ffa0a0; }
+.btn:disabled, .mbtn:disabled { color: #a3b0bf; border-color: #37414f; background: #161f2b; cursor: default; }
+.btn.danger:disabled { color: #c4a9a9; border-color: #4f3a3a; }
 @media (hover: hover) {
-  .btn:hover:not(:disabled) { background: #253545; border-color: #4af; color: #fff; }
+  .btn:hover:not(:disabled), .mbtn:hover:not(:disabled) { background: #253545; border-color: #4af; color: #fff; }
   .btn.danger:hover:not(:disabled) { background: #3a1a1a; border-color: #f66; }
 }
 #btnTogglePanel { display: none; }
 #btnTogglePanel::after { content: ' \25B4'; }
 #btnTogglePanel[aria-expanded="true"]::after { content: ' \25BE'; }
+
+/* Probe table */
+#probeTable { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+#probeTable th { color: #a9b4c6; font-weight: normal; text-align: right; padding: 2px 3px; font-size: 11px; }
+#probeTable td { text-align: right; padding: 4px 3px; color: #dfe6f0; border-top: 1px solid #2a2f3c; }
+#probeTable th:first-child, #probeTable td:first-child { text-align: left; }
+#probeTable tr.active td { color: #8cf; font-weight: bold; }
+#probeTable tr[data-i] { cursor: pointer; }
+#probeDetail { font-size: 11.5px; color: #c4c8d0; line-height: 1.4; margin: 4px 0 4px; }
+#probeDetail b { color: #8cf; font-weight: bold; }
+.good { color: #7ee08a !important; } .warn { color: #ffd060 !important; } .bad { color: #ff8a8a !important; }
 
 /* Help text: mouse wording by default, touch wording on touch devices */
 .help-touch { display: none; }
@@ -86,51 +149,64 @@ html.mouse-ui .help-touch { display: none; }
 html.mouse-ui .help-mouse { display: block; }
 
 /* ===== Map overlays (never intercept pointer input) ===== */
-#readout, #legend, #scaleBar, #statusBadge {
+#readout, #legend, #scaleBar, #statusBadge, #profileBox {
   position: absolute; z-index: 50; pointer-events: none;
   -webkit-user-select: none; user-select: none;
 }
+#readout, #legend { transition: opacity 0.15s; }
+#readout.ghost, #legend.ghost { opacity: 0.22; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* ===== Cursor Readout ===== */
+/* ===== Readout ===== */
 #readout {
   bottom: 12px; left: 12px;
-  background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 8px 14px; font-size: 12px; color: #aaa;
+  background: rgba(20, 20, 30, 0.9); border: 1px solid #333; border-radius: 6px;
+  padding: 5px 11px; font-size: 12px; color: #c4c8d0; line-height: 1.4;
   font-family: 'Consolas', 'Menlo', 'Courier New', monospace;
 }
 #readout .val { color: #8cf; }
-#rdHint { display: none; color: #fc6; margin-top: 4px; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+#readout .big { font-weight: bold; font-size: 14px; }
+#readout .who { display: inline-block; min-width: 16px; padding: 0 4px; margin-right: 4px; border-radius: 3px; background: #8cf; color: #0a0a12; font-weight: bold; text-align: center; }
+#rdMain[hidden], #rdEmpty[hidden] { display: none; }
+#readout .gap { display: inline-block; width: 10px; }
+#rdEmpty { color: #dfe6f0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+#rdHint { display: none; color: #fc6; margin-top: 2px; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
 #rdHint.show { display: block; }
 
-/* ===== Legend ===== */
+/* ===== Legend (drawn on a canvas; horizontal on desktop, vertical on phones) ===== */
 #legend {
   bottom: 12px; right: 12px;
-  background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 10px 14px;
+  background: rgba(20, 20, 30, 0.9); border: 1px solid #333; border-radius: 6px;
+  padding: 5px 6px 3px;
 }
-#legend .title { font-size: 11px; color: #667; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 1px; }
-#legendCanvas { border-radius: 3px; display: block; }
-#legend .labels { display: flex; justify-content: space-between; font-size: 10px; color: #888; margin-top: 3px; }
+#legendCanvas { display: block; }
 
-/* ===== Scale Bar ===== */
-#scaleBar {
-  bottom: 92px; right: 12px;
-  background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 6px 14px; text-align: center;
-}
-#scaleBar .bar { height: 3px; background: #888; border-radius: 2px; margin-bottom: 3px; }
-#scaleBar .label { font-size: 10px; color: #888; }
+/* ===== Scale Bar (no box: a bar and a haloed label) ===== */
+#scaleBar { bottom: 80px; right: 14px; text-align: center; }
+#scaleBar .bar { height: 4px; background: #fff; border-radius: 2px; margin: 0 auto 2px; box-shadow: 0 0 0 1.5px rgba(8,10,16,0.85); }
+#scaleBar .label { font-size: 11px; color: #fff; font-weight: bold; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
 
-/* ===== Status indicator ===== */
+/* ===== Status chip: amber while a preview is on screen, fades out when final ===== */
 #statusBadge {
   top: 12px; right: 12px;
-  background: rgba(20, 20, 30, 0.88); border: 1px solid #333; border-radius: 6px;
-  padding: 6px 12px; font-size: 11px; color: #888;
+  background: rgba(20, 20, 30, 0.9); border: 1px solid #333; border-radius: 6px;
+  padding: 5px 10px; font-size: 11px; color: #dfe6f0; transition: opacity 0.4s;
 }
+#statusBadge.final { opacity: 0; transition: opacity 0.6s 0.9s; }
 #statusBadge .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 #statusBadge .dot.computing { background: #fa4; animation: pulse 0.8s infinite alternate; }
-#statusBadge .dot.ready { background: #4a4; }
+#statusBadge .dot.preview { background: #fa4; }
+#statusBadge .dot.ready { background: #4c4; }
 @keyframes pulse { from { opacity: 0.4; } to { opacity: 1; } }
+
+/* ===== A to B profile strip ===== */
+#profileBox {
+  left: 50%; transform: translateX(-50%); bottom: 12px;
+  background: rgba(20, 20, 30, 0.92); border: 1px solid #333; border-radius: 6px; padding: 4px 6px;
+}
+#profileBox[hidden] { display: none; }
+#profileBox.stale { opacity: 0.55; }
+#profileCanvas { display: block; }
 
 /* ===== Phone layout =====
    Portrait / narrow: map on top, controls in a collapsible sheet below it.
@@ -148,45 +224,70 @@ html.mouse-ui .help-mouse { display: block; }
     padding-right: max(12px, env(safe-area-inset-right));
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
-  #controlPanel h2 { margin-top: 6px; }
+  #btnMinPanel { display: none; }
+  #controlPanel h2 { margin-top: 6px; margin-bottom: 4px; }
   #controlPanel .sec-buildings { order: -1; margin-bottom: 0; }
-  #controlPanel.expanded .sec-buildings { margin-bottom: 10px; }
+  #controlPanel.expanded .sec-buildings { margin-bottom: 6px; }
   #controlPanel .sec-buildings .section-title { display: none; }
   #controlPanel:not(.expanded) h2,
   #controlPanel:not(.expanded) .collapsible { display: none; }
   #controlPanel .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
   #controlPanel .btn { flex: 1 1 auto; min-height: 44px; margin: 0; padding: 6px 10px; font-size: 14px; white-space: nowrap; border-radius: 6px; }
+  #controlPanel .mbtn { min-height: 44px; font-size: 14px; padding: 6px 12px; border-radius: 6px; flex: 1 1 auto; }
   #btnTogglePanel { display: inline-block; }
   #controlPanel label { font-size: 13px; margin-bottom: 0; }
   #controlPanel .section-title { font-size: 12px; }
-  #controlPanel .slider-row { min-height: 44px; }
-  #controlPanel .slider-row span { font-size: 13px; min-width: 62px; }
+  #controlPanel summary { font-size: 12px; min-height: 44px; padding: 0; margin-bottom: 0; }
+  #controlPanel .section { margin-bottom: 0; }
+  #controlPanel .slider-row { min-height: 44px; flex-wrap: nowrap; margin-bottom: 0; }
+  #controlPanel .slider-row > label { flex: 0 0 96px; }
+  #controlPanel .slider-row span.v { font-size: 13px; min-width: 62px; }
+  #controlPanel .slider-row span.v.lo, #controlPanel .slider-row span.v.hi { min-width: 38px; }
   #controlPanel input[type="range"] { min-height: 32px; }
-  #controlPanel .sec-help { font-size: 12.5px; line-height: 1.5; color: #778; margin-bottom: 4px; }
+  #controlPanel select { min-height: 44px; font-size: 15px; margin-bottom: 4px; }
+  #controlPanel .check-row { min-height: 44px; margin-bottom: 0; }
+  #controlPanel .check-row input { width: 22px; height: 22px; }
+  #controlPanel .sec-help, #controlPanel .sec-about { font-size: 12.5px; line-height: 1.5; margin-bottom: 4px; }
+  #controlPanel .param-note { font-size: 12px; }
+  .dual, .dual input[type="range"], .dual input[type="range"]::-webkit-slider-runnable-track { height: 44px; }
+  .dual input[type="range"] { min-height: 44px; }
+  .dual .track, .dual .fill { top: 20px; }
+  .dual input[type="range"]::-webkit-slider-thumb { width: 30px; height: 30px; margin-top: 7px; }
 
   #readout {
-    top: 8px; bottom: auto; left: 8px; padding: 6px 10px;
+    top: 8px; bottom: auto; left: 8px; padding: 3px 8px; font-size: 11.5px; line-height: 1.35;
     top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left));
     max-width: calc(100% - 16px);
   }
+  #readout.dodge { top: auto; bottom: 46px; }
+  #readout { font-family: 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; }
+  #readout .wide-only { display: none; }
+  #rdMain:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 9px; }
+  #readout .gap { width: 7px; }
+  #readout .who { margin-right: 3px; }
+  #readout .big { font-size: 13px; }
   #statusBadge {
-    top: auto; right: auto; bottom: 8px; left: 8px;
+    top: auto; right: auto; bottom: 30px; left: 8px;
     left: max(8px, env(safe-area-inset-left));
   }
-  #legend { bottom: 8px; right: 8px; right: max(8px, env(safe-area-inset-right)); padding: 6px 10px; }
-  #legend .title { display: none; }
-  #legend .labels { font-size: 11px; }
-  #scaleBar { bottom: 58px; right: 8px; right: max(8px, env(safe-area-inset-right)); padding: 5px 10px; }
-  #scaleBar .label { font-size: 11px; }
+  #legend { bottom: 8px; right: 6px; right: max(6px, env(safe-area-inset-right)); padding: 2px 1px 2px 2px; }
+  #scaleBar { bottom: 6px; right: auto; left: 10px; left: max(10px, env(safe-area-inset-left)); text-align: left; }
+  #scaleBar .bar { margin-left: 0; }
+  #profileBox { left: 6px; transform: none; bottom: 6px; padding: 3px 4px; }
+  #mapWrap.has-profile #scaleBar { bottom: 112px; }
+  #mapWrap.has-profile #statusBadge { bottom: 136px; }
 }
 @media (max-width: 359px) {
   #statusText { display: none; }
   #statusBadge .dot { margin-right: 0; }
+  #controlPanel .slider-row > label { flex-basis: 80px; }
+  #controlPanel .slider-row.range { flex-wrap: wrap; }
+  #controlPanel .slider-row.range > label { flex-basis: 100%; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   #app { flex-direction: row; }
   #controlPanel {
-    order: -1; width: 244px; width: calc(232px + max(12px, env(safe-area-inset-left)));
+    order: -1; width: 264px; width: calc(252px + max(12px, env(safe-area-inset-left)));
     max-height: none; height: 100%;
     border-radius: 0; border-width: 0 1px 0 0; box-shadow: 4px 0 20px rgba(0,0,0,0.5);
     padding: 8px 12px;
@@ -194,14 +295,18 @@ html.mouse-ui .help-mouse { display: block; }
     padding-left: max(12px, env(safe-area-inset-left));
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
-  #controlPanel:not(.expanded) h2 { display: block; }
+  #controlPanel:not(.expanded) h2 { display: flex; }
   #controlPanel:not(.expanded) .collapsible { display: block; }
   #controlPanel h2 { margin-top: 0; }
-  #controlPanel .sec-buildings, #controlPanel.expanded .sec-buildings { order: 2; margin-bottom: 12px; }
+  #controlPanel .sec-buildings, #controlPanel.expanded .sec-buildings { order: 2; margin-bottom: 4px; }
   #controlPanel .sec-buildings .section-title { display: block; }
   #controlPanel .btn { padding: 6px 6px; font-size: 13px; }
   #btnTogglePanel { display: none; }
-  #controlPanel .slider-row { min-height: 40px; }
+  #controlPanel .slider-row { min-height: 44px; }
+  #controlPanel .slider-row > label { flex-basis: 78px; font-size: 12px; }
+  #controlPanel .slider-row.range { flex-wrap: wrap; }
+  #controlPanel .slider-row.range > label { flex-basis: 100%; }
+  #controlPanel .slider-row span.v { min-width: 50px; font-size: 12px; }
   #readout { left: 8px; }
   #statusBadge { left: 8px; }
 }
@@ -214,21 +319,21 @@ html.mouse-ui .help-mouse { display: block; }
 <div id="mapWrap">
 <canvas id="simCanvas"></canvas>
 
-<!-- Cursor Readout -->
+<!-- Readout: the pinned probe, or the mouse position while hovering -->
 <div id="readout">
-  <div>
-  X: <span class="val" id="rdX">-</span> m &nbsp;
-  Y: <span class="val" id="rdY">-</span> m &nbsp;
-  Signal: <span class="val" id="rdSig">-</span> dBm
+  <div id="rdEmpty">Tap map to probe signal</div>
+  <div id="rdMain" hidden>
+    <div><span class="who" id="rdWho">A</span><span class="val" id="rdDist">-</span> m<span class="wide-only"> from TX (x <span class="val" id="rdX">-</span>, y <span class="val" id="rdY">-</span> m)</span></div>
+    <div><span class="val big" id="rdSig">-</span> dBm<span class="gap"></span>margin <span class="val" id="rdMargin">-</span><span class="wide-only"> dB</span><span class="gap"></span>excess <span class="val" id="rdEx">-</span><span class="wide-only"> dB<span class="gap"></span>free space <span class="val" id="rdFs">-</span> dBm</span></div>
+    <div><span class="wide-only">Path: </span><span class="val" id="rdDom">-</span><span class="wide-only" id="rdComp"></span></div>
   </div>
   <div id="rdHint"></div>
 </div>
 
 <!-- Legend -->
 <div id="legend">
-  <div class="title">Signal Strength (dBm)</div>
-  <canvas id="legendCanvas" width="180" height="14"></canvas>
-  <div class="labels"><span id="legMin">-100</span><span id="legMax">-20</span></div>
+  <canvas id="legendCanvas" width="10" height="10"></canvas>
+  <span class="sr">Colour scale from <span id="legMin">-90</span> to <span id="legMax">-20</span> <span id="legUnit">dBm</span></span>
 </div>
 
 <!-- Scale Bar -->
@@ -237,16 +342,19 @@ html.mouse-ui .help-mouse { display: block; }
   <div class="label" id="scaleBarLabel">10 m</div>
 </div>
 
-<!-- Status Badge -->
+<!-- Status chip -->
 <div id="statusBadge">
   <span class="dot ready" id="statusDot"></span>
-  <span id="statusText">Ready</span>
+  <span id="statusText">Computing</span>
 </div>
+
+<!-- Signal along the line from probe A to probe B -->
+<div id="profileBox" hidden><canvas id="profileCanvas" width="10" height="10"></canvas></div>
 </div>
 
 <!-- Control Panel (floating card on desktop, bottom sheet / side column on phones) -->
 <div id="controlPanel">
-  <h2>915 MHz Propagation</h2>
+  <h2><span>915 MHz Propagation</span><button type="button" id="btnMinPanel" aria-label="Minimise panel" aria-expanded="true">&minus;</button></h2>
 
   <div class="section sec-buildings">
     <div class="section-title">Buildings</div>
@@ -257,44 +365,105 @@ html.mouse-ui .help-mouse { display: block; }
     </div>
   </div>
 
-  <div class="section sec-tx collapsible">
-    <div class="section-title">Transmitter</div>
-    <label for="txPower">Tx Power (at the antenna port)</label>
+  <details class="section sec-tx collapsible" open>
+    <summary>Link budget</summary>
     <div class="slider-row">
+      <label for="txPower">Tx power</label>
       <input type="range" id="txPower" data-param="txPower_dBm" min="-10" max="40" value="20" step="1">
-      <span id="txPowerVal" data-param-val="txPower_dBm">20 dBm</span>
+      <span class="v" id="txPowerVal" data-param-val="txPower_dBm">20 dBm</span>
     </div>
-    <label for="txGain">Tx Antenna Gain</label>
     <div class="slider-row">
+      <label for="rxSens">Rx sensitivity</label>
+      <input type="range" id="rxSens" min="-140" max="-60" value="-120" step="1">
+      <span class="v" id="rxSensVal">-120 dBm</span>
+    </div>
+    <div class="two-col wide-first">
+      <select id="rxPreset" aria-label="Receiver sensitivity preset">
+        <option value="-120">Generic -120</option>
+        <option value="-123">LoRa SF7 -123</option>
+        <option value="-137">LoRa SF12 -137</option>
+        <option value="-105">FSK 50k -105</option>
+        <option value="custom">Custom</option>
+      </select>
+      <label class="check-row" title="Draw the Rx sensitivity limit as a white line and dim the area beyond it"><input type="checkbox" id="optCoverage" checked> Rx limit</label>
+    </div>
+  </details>
+
+  <details class="section sec-display collapsible" open>
+    <summary>Display</summary>
+    <div class="two-col wide-first">
+      <select id="dispMode" aria-label="Quantity shown">
+        <option value="signal">Signal, dBm</option>
+        <option value="excess">Excess loss, dB</option>
+      </select>
+      <select id="colorMap" aria-label="Colour map">
+        <option value="viridis">Viridis</option>
+        <option value="cividis">Cividis</option>
+        <option value="turbo">Turbo</option>
+      </select>
+    </div>
+    <div class="slider-row range">
+      <label id="rangeLabel">Range (dBm)</label>
+      <span class="v lo" id="sigMinVal">-90</span>
+      <div class="dual">
+        <div class="track"></div><div class="fill" id="rangeFill"></div>
+        <input type="range" id="sigMin" min="-140" max="20" value="-90" step="5" aria-label="Colour range minimum">
+        <input type="range" id="sigMax" min="-140" max="20" value="-20" step="5" aria-label="Colour range maximum">
+      </div>
+      <span class="v hi" id="sigMaxVal">-20</span>
+    </div>
+    <div class="two-col">
+      <label class="check-row"><input type="checkbox" id="optContours" checked> Contours</label>
+      <label class="check-row"><input type="checkbox" id="optBands"> Bands</label>
+      <button type="button" class="mbtn" id="btnAutoRange" title="Fit the colour range to what is on screen" aria-label="Auto range">Auto</button>
+    </div>
+    <div class="slider-row">
+      <label for="heatOpacity">Opacity</label>
+      <input type="range" id="heatOpacity" min="0" max="100" value="75" step="1">
+      <span class="v" id="heatOpacityVal">75%</span>
+    </div>
+  </details>
+
+  <details class="section sec-probes collapsible">
+    <summary>Probes and profile</summary>
+    <div class="chips">
+      <button type="button" class="mbtn" id="btnAddProbe">+ Probe</button>
+      <button type="button" class="mbtn" id="btnDelProbe">Remove</button>
+      <button type="button" class="mbtn" id="btnProfile">Profile A to B</button>
+    </div>
+    <table id="probeTable"></table>
+    <div id="probeDetail"></div>
+  </details>
+
+  <details class="section sec-ant collapsible">
+    <summary>Antennas</summary>
+    <div class="slider-row">
+      <label for="txGain">Tx gain</label>
       <input type="range" id="txGain" data-param="txGain_dBi" min="-5" max="15" value="0" step="0.5">
-      <span data-param-val="txGain_dBi">0 dBi</span>
+      <span class="v" data-param-val="txGain_dBi">0 dBi</span>
     </div>
-    <label for="txHeight">Tx Antenna Height</label>
     <div class="slider-row">
+      <label for="txHeight">Tx height</label>
       <input type="range" id="txHeight" data-param="txHeight_m" min="0.5" max="30" value="1.5" step="0.5">
-      <span data-param-val="txHeight_m">1.5 m</span>
+      <span class="v" data-param-val="txHeight_m">1.5 m</span>
     </div>
-    <div class="param-note">EIRP (Tx power + Tx gain): <span id="eirpVal">20 dBm</span></div>
-  </div>
-
-  <div class="section sec-rx collapsible">
-    <div class="section-title">Receiver</div>
-    <label for="rxGain">Rx Antenna Gain</label>
     <div class="slider-row">
+      <label for="rxGain">Rx gain</label>
       <input type="range" id="rxGain" data-param="rxGain_dBi" min="-5" max="15" value="0" step="0.5">
-      <span data-param-val="rxGain_dBi">0 dBi</span>
+      <span class="v" data-param-val="rxGain_dBi">0 dBi</span>
     </div>
-    <label for="rxHeight">Rx Antenna Height</label>
     <div class="slider-row">
+      <label for="rxHeight">Rx height</label>
       <input type="range" id="rxHeight" data-param="rxHeight_m" min="0.5" max="10" value="1.5" step="0.5">
-      <span data-param-val="rxHeight_m">1.5 m</span>
+      <span class="v" data-param-val="rxHeight_m">1.5 m</span>
     </div>
-  </div>
+    <div class="param-note">Tx power is at the antenna port. EIRP (Tx power + Tx gain): <span id="eirpVal">20 dBm</span></div>
+  </details>
 
-  <div class="section sec-env collapsible">
-    <div class="section-title">Environment</div>
+  <details class="section sec-env collapsible">
+    <summary>Environment</summary>
     <label class="check-row"><input type="checkbox" id="groundOn" data-param="groundOn" checked> Ground reflection (two-ray)</label>
-    <label for="wallMaterial">Wall Material (reflections)</label>
+    <label for="wallMaterial">Wall material (reflections)</label>
     <select id="wallMaterial" data-param="wallMaterial">
       <option value="concrete">Concrete</option>
       <option value="brick">Brick</option>
@@ -302,44 +471,28 @@ html.mouse-ui .help-mouse { display: block; }
       <option value="wood">Wood</option>
       <option value="metal">Metal</option>
     </select>
-    <label for="entryLoss">Building Type (signal passing through)</label>
+    <label for="entryLoss">Building type (signal passing through)</label>
     <select id="entryLoss" data-param="entryLoss">
       <option value="traditional">Traditional</option>
       <option value="efficient">Thermally efficient</option>
       <option value="opaque">Opaque (no entry)</option>
     </select>
     <div class="param-note">Entry loss: <span id="entryLossVal">-</span></div>
-    <label for="buildingHeight">Building Height</label>
     <div class="slider-row">
+      <label for="buildingHeight">Building height</label>
       <input type="range" id="buildingHeight" data-param="buildingHeight_m" min="2" max="50" value="10" step="1">
-      <span data-param-val="buildingHeight_m">10 m</span>
+      <span class="v" data-param-val="buildingHeight_m">10 m</span>
     </div>
-  </div>
+  </details>
 
-  <div class="section sec-display collapsible">
-    <div class="section-title">Display</div>
-    <label for="heatOpacity">Heatmap Opacity</label>
-    <div class="slider-row">
-      <input type="range" id="heatOpacity" min="0" max="100" value="75" step="1">
-      <span id="heatOpacityVal">75%</span>
-    </div>
-    <label for="sigMin">Signal Range (dBm)</label>
-    <div class="slider-row">
-      <input type="range" id="sigMin" min="-120" max="-40" value="-100" step="5" aria-label="Signal range minimum (dBm)">
-      <span id="sigMinVal">-100</span>
-    </div>
-    <div class="slider-row">
-      <input type="range" id="sigMax" min="-60" max="20" value="-20" step="5" aria-label="Signal range maximum (dBm)">
-      <span id="sigMaxVal">-20</span>
-    </div>
-  </div>
-
-  <div class="section sec-help collapsible">
+  <details class="section sec-help collapsible">
+    <summary>How to use</summary>
     <div class="help-mouse">
       Pan: drag empty space &bull; Zoom: scroll<br>
       Click building to select, drag to move<br>
       Drag edges to resize &bull; Drag <span style="color:#fa0">&#9675;</span> to rotate<br>
       Drag the red TX dot to move the transmitter<br>
+      Click empty space to pin a signal probe, drag it to move it<br>
       Delete key removes selected &bull; Escape to deselect
     </div>
     <div class="help-touch">
@@ -349,7 +502,18 @@ html.mouse-ui .help-mouse { display: block; }
       Drag the red TX dot to move the transmitter<br>
       Tap empty space to deselect and drop a signal probe; drag the probe to read the signal anywhere
     </div>
-  </div>
+    <div style="margin-top:6px">
+      Distances and x, y are measured from the transmitter (x to the right, y up the screen).
+      The white line is the Rx sensitivity limit: outside it there is no link, and that area is dimmed.
+      Margin is signal minus Rx sensitivity. Excess is the loss beyond free space at the same distance.
+      Add a second probe and turn on Profile to plot the signal along the line from A to B.
+    </div>
+  </details>
+
+  <details class="section sec-about collapsible">
+    <summary>About this model</summary>
+    <div id="modelNote"></div>
+  </details>
 </div>
 
 </div>
@@ -369,32 +533,33 @@ const ROT_HANDLE_OFFSET_PX = 22; // pixels above building for rotation handle
 const ROT_HANDLE_RADIUS = 6;
 
 // ===== DOM Elements =====
-const canvas = document.getElementById('simCanvas');
+const $ = (id) => document.getElementById(id);
+const canvas = $('simCanvas');
 const ctx = canvas.getContext('2d');
-const txPowerSlider = document.getElementById('txPower');
-const txPowerVal = document.getElementById('txPowerVal');
-const heatOpacitySlider = document.getElementById('heatOpacity');
-const heatOpacityVal = document.getElementById('heatOpacityVal');
-const sigMinSlider = document.getElementById('sigMin');
-const sigMinVal = document.getElementById('sigMinVal');
-const sigMaxSlider = document.getElementById('sigMax');
-const sigMaxVal = document.getElementById('sigMaxVal');
-const btnAdd = document.getElementById('btnAddBuilding');
-const btnDelete = document.getElementById('btnDeleteBuilding');
-const rdX = document.getElementById('rdX');
-const rdY = document.getElementById('rdY');
-const rdSig = document.getElementById('rdSig');
-const legendCanvas = document.getElementById('legendCanvas');
-const legMin = document.getElementById('legMin');
-const legMax = document.getElementById('legMax');
-const scaleBarBar = document.getElementById('scaleBarBar');
-const scaleBarLabel = document.getElementById('scaleBarLabel');
-const statusDot = document.getElementById('statusDot');
-const statusText = document.getElementById('statusText');
-const mapWrap = document.getElementById('mapWrap');
-const controlPanel = document.getElementById('controlPanel');
-const btnToggle = document.getElementById('btnTogglePanel');
-const rdHint = document.getElementById('rdHint');
+const heatOpacitySlider = $('heatOpacity');
+const heatOpacityVal = $('heatOpacityVal');
+const sigMinSlider = $('sigMin');
+const sigMinVal = $('sigMinVal');
+const sigMaxSlider = $('sigMax');
+const sigMaxVal = $('sigMaxVal');
+const btnAdd = $('btnAddBuilding');
+const btnDelete = $('btnDeleteBuilding');
+const rdX = $('rdX'), rdY = $('rdY'), rdSig = $('rdSig');
+const legendCanvas = $('legendCanvas');
+const legendEl = $('legend');
+const legMin = $('legMin'), legMax = $('legMax');
+const scaleBarBar = $('scaleBarBar');
+const scaleBarLabel = $('scaleBarLabel');
+const statusBadge = $('statusBadge');
+const statusDot = $('statusDot');
+const statusText = $('statusText');
+const mapWrap = $('mapWrap');
+const controlPanel = $('controlPanel');
+const btnToggle = $('btnTogglePanel');
+const rdHint = $('rdHint');
+const readoutEl = $('readout');
+const profileBox = $('profileBox');
+const profileCanvas = $('profileCanvas');
 
 // ===== Application State =====
 const state = {
@@ -406,19 +571,36 @@ const state = {
   selectedBuilding: -1,
   mode: 'idle',
   adding: false,            // waiting for a tap / click to place a new building
-  probe: null,              // {x, y} world position of the dropped signal probe (touch)
+  probes: [],               // up to MAX_PROBES pinned probes {x, y} in world metres, lettered A, B, C
+  activeProbe: -1,          // index of the probe that taps move and the readout falls back to
   readoutPt: null,          // {x, y} world position shown in the readout
   dragStartScreenX: 0, dragStartScreenY: 0,
   dragStartWorldX: 0, dragStartWorldY: 0,
   dragBuildingOffsetX: 0, dragBuildingOffsetY: 0,
   resizeEdge: null, resizeOrigRect: null,
   rotateStartAngle: 0, rotateOrigAngle: 0,
-  heatOpacity: 0.75, sigMin: -100, sigMax: -20,
+  heatOpacity: 0.75,
+  sigMin: -90, sigMax: -20,         // colour range in signal mode (dBm)
+  exMin: -10, exMax: 60,            // colour range in excess-loss mode (dB)
+  // Display options (see the Display section)
+  disp: { mode: 'signal', cmap: 'viridis', banded: false, contours: true, coverage: true, sens: -120, profile: false },
   heatmapDirty: true, heatmapQuality: 'draft',
   heatmapImage: null, heatmapWorldBounds: null,
   scene: null, params: null,
   computeState: null, computeTimer: null, idleTimer: null,
 };
+const MAX_PROBES = 3, PROBE_LETTERS = 'ABC';
+// state.probe is the active probe (or null). Kept as a property so older code and
+// tests that read or assign a single probe keep working.
+Object.defineProperty(state, 'probe', {
+  enumerable: true,
+  get() { return state.probes[state.activeProbe] || null; },
+  set(v) {
+    if (!v) { state.probes.length = 0; state.activeProbe = -1; }
+    else if (state.activeProbe >= 0) state.probes[state.activeProbe] = v;
+    else { state.probes.push(v); state.activeProbe = state.probes.length - 1; }
+  },
+});
 
 // ===== Input Sizing (finger vs mouse) =====
 // Hit areas and handles grow for touch input; mouse sizes are unchanged.
@@ -445,6 +627,8 @@ function resizeCanvas() {
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   state.heatmapDirty = true;
+  drawLegend(); if (profile) drawProfile();   // their size follows the map size
+  ovRectsT = -1e9;
   render();               // repaint right away (resizing clears the canvas)
   scheduleCompute('draft');
 }
@@ -1159,55 +1343,345 @@ function signalBreakdownAt(wx, wy) {
 }
 
 
-// ===== Color Mapping =====
-function signalToColor(sig_dBm, alpha) {
-  const smin = state.sigMin, smax = state.sigMax;
-  let t = (sig_dBm - smin) / (smax - smin);
-  t = Math.max(0, Math.min(1, t));
-  let r, g, b;
-  if (t < 0.25) { const u = t / 0.25; r = 0; g = Math.round(u * 255); b = 255; }
-  else if (t < 0.5) { const u = (t - 0.25) / 0.25; r = 0; g = 255; b = Math.round((1 - u) * 255); }
-  else if (t < 0.75) { const u = (t - 0.5) / 0.25; r = Math.round(u * 255); g = 255; b = 0; }
-  else { const u = (t - 0.75) / 0.25; r = 255; g = Math.round((1 - u) * 255); b = 0; }
-  let a = alpha;
-  if (t < 0.05) a *= t / 0.05;
-  return [r, g, b, Math.round(a * 255)];
-}
-
-// ===== Colorize Signal Grid =====
-function colorizeSignalGrid(signalGrid, gridW, gridH, opacity, sigMin, sigMax) {
-  const offscreen = document.createElement('canvas');
-  offscreen.width = gridW; offscreen.height = gridH;
-  const offCtx = offscreen.getContext('2d');
-  const imgData = offCtx.createImageData(gridW, gridH);
-  const data = imgData.data;
-  const total = gridW * gridH;
-  for (let i = 0; i < total; i++) {
-    const sig = signalGrid[i];
-    let t = (sig - sigMin) / (sigMax - sigMin);
-    t = Math.max(0, Math.min(1, t));
-    let r, g, b;
-    if (t < 0.25) { const u = t / 0.25; r = 0; g = Math.round(u * 255); b = 255; }
-    else if (t < 0.5) { const u = (t - 0.25) / 0.25; r = 0; g = 255; b = Math.round((1 - u) * 255); }
-    else if (t < 0.75) { const u = (t - 0.5) / 0.25; r = Math.round(u * 255); g = 255; b = 0; }
-    else { const u = (t - 0.75) / 0.25; r = 255; g = Math.round((1 - u) * 255); b = 0; }
-    let a = opacity;
-    if (t < 0.05) a *= t / 0.05;
-    const idx = i * 4;
-    data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = Math.round(a * 255);
+// ===== Display: colour maps =====
+// One lookup table (value in dB -> RGBA) is shared by the heatmap and the legend.
+// Viridis and cividis rise steadily in lightness and stay readable with red-green
+// colour-vision deficiency; turbo is the opt-in rainbow.
+const BG_RGB = [10, 10, 18];
+const PHONE_MQ = window.matchMedia('(max-width: 700px), (max-height: 500px) and (orientation: landscape)');
+function phoneLayout() { return PHONE_MQ.matches; }
+const CMAP_STOPS = {
+  viridis: ['440154', '482878', '3e4989', '31688e', '26828e', '1f9e89', '35b779', '6ece58', 'b5de2b', 'fde725'],
+  cividis: ['00204d', '00336f', '39486b', '575c6d', '707173', '8a8779', 'a69d75', 'c4b56c', 'e4cf5b', 'ffea46'],
+};
+// Colours for values below / above the colour range: deliberately not on the map's own ramp
+const CMAP_ENDS = {
+  viridis: { under: [70, 70, 78], over: [255, 255, 255] },
+  cividis: { under: [86, 60, 60], over: [255, 255, 255] },
+  turbo:   { under: [70, 70, 78], over: [255, 190, 255] },
+};
+const lutCache = {};
+function getLut(name) {
+  if (lutCache[name]) return lutCache[name];
+  const lut = new Uint8Array(256 * 3);
+  if (name === 'turbo') {
+    // Polynomial fit of Google's Turbo colour map (A. Mikhailov)
+    for (let i = 0; i < 256; i++) {
+      const x = i / 255, x2 = x * x, x3 = x2 * x, x4 = x3 * x, x5 = x4 * x;
+      const r = 0.13572138 + 4.61539260 * x - 42.66032258 * x2 + 132.13108234 * x3 - 152.94239396 * x4 + 59.28637943 * x5;
+      const g = 0.09140261 + 2.19418839 * x + 4.84296658 * x2 - 14.18503333 * x3 + 4.27729857 * x4 + 2.82956604 * x5;
+      const b = 0.10667330 + 12.64194608 * x - 60.58204836 * x2 + 110.36276771 * x3 - 89.90310912 * x4 + 27.34824973 * x5;
+      lut[i * 3] = Math.max(0, Math.min(255, Math.round(r * 255)));
+      lut[i * 3 + 1] = Math.max(0, Math.min(255, Math.round(g * 255)));
+      lut[i * 3 + 2] = Math.max(0, Math.min(255, Math.round(b * 255)));
+    }
+  } else {
+    const stops = (CMAP_STOPS[name] || CMAP_STOPS.viridis).map((h) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]);
+    const n = stops.length - 1;
+    for (let i = 0; i < 256; i++) {
+      const u = i / 255 * n, j = Math.min(n - 1, u | 0), f = u - j;
+      for (let c = 0; c < 3; c++) lut[i * 3 + c] = Math.round(stops[j][c] + (stops[j + 1][c] - stops[j][c]) * f);
+    }
   }
-  offCtx.putImageData(imgData, 0, 0);
-  return offscreen;
+  return (lutCache[name] = lut);
 }
 
-function recolorizeHeatmap() {
-  if (!state.heatmapSignalGrid) return;
-  state.heatmapImage = colorizeSignalGrid(
-    state.heatmapSignalGrid, state.heatmapGridW, state.heatmapGridH,
-    state.heatOpacity, state.sigMin, state.sigMax
-  );
+// Value table: display value (dBm, or dB of excess loss) -> packed RGBA, 0.25 dB steps
+const VT_MIN = -180, VT_MAX = 180, VT_STEP = 4, VT_N = (VT_MAX - VT_MIN) * VT_STEP + 1;
+const colorTbl = new Uint32Array(VT_N);     // normal colours
+const dimTbl = new Uint32Array(VT_N);       // same, greyed and darkened: used where there is no link
+const colorRGB = new Uint8Array(VT_N * 3);  // opaque RGB, for the legend
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+function packRGBA(r, g, b, a) {
+  return LITTLE_ENDIAN ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0 : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+}
+function displayRange() {
+  return state.disp.mode === 'excess' ? [state.exMin, state.exMax] : [state.sigMin, state.sigMax];
+}
+function rebuildColorTable() {
+  const d = state.disp, [lo, hi] = displayRange(), span = hi - lo;
+  const inv = d.mode === 'excess';             // low excess loss = good = bright end
+  const lut = getLut(d.cmap), ends = CMAP_ENDS[d.cmap] || CMAP_ENDS.viridis;
+  const a = Math.round(state.heatOpacity * 255);
+  for (let i = 0; i < VT_N; i++) {
+    const v = VT_MIN + i / VT_STEP;
+    let r, g, b;
+    if (v < lo) { const e = inv ? ends.over : ends.under; r = e[0]; g = e[1]; b = e[2]; }
+    else if (v > hi) { const e = inv ? ends.under : ends.over; r = e[0]; g = e[1]; b = e[2]; }
+    else {
+      const vq = d.banded ? (Math.floor(v / 10 + 1e-9) + 0.5) * 10 : v;
+      let t = (vq - lo) / span; if (t < 0) t = 0; else if (t > 1) t = 1;
+      if (inv) t = 1 - t;
+      const k = Math.round(t * 255) * 3;
+      r = lut[k]; g = lut[k + 1]; b = lut[k + 2];
+    }
+    colorRGB[i * 3] = r; colorRGB[i * 3 + 1] = g; colorRGB[i * 3 + 2] = b;
+    colorTbl[i] = packRGBA(r, g, b, a);
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    dimTbl[i] = packRGBA(Math.round((r * 0.25 + y * 0.75) * 0.4 + 16), Math.round((g * 0.25 + y * 0.75) * 0.4 + 16), Math.round((b * 0.25 + y * 0.75) * 0.4 + 20), a);
+  }
+}
+function valueIndex(v) {
+  let i = ((v - VT_MIN) * VT_STEP + 0.5) | 0;
+  return i < 0 ? 0 : i >= VT_N ? VT_N - 1 : i;
+}
+// Colour as it appears on the map: at the heatmap opacity over the map background
+function valueColorCss(v) {
+  const i = valueIndex(v) * 3, o = state.heatOpacity;
+  return 'rgb(' + Math.round(colorRGB[i] * o + BG_RGB[0] * (1 - o)) + ',' + Math.round(colorRGB[i + 1] * o + BG_RGB[1] * (1 - o)) + ',' + Math.round(colorRGB[i + 2] * o + BG_RGB[2] * (1 - o)) + ')';
+}
+
+// ===== Display: the grid that is drawn =====
+// Signal mode draws the signal grid itself. Excess-loss mode draws
+// (free-space level at the same distance) - (signal), cached per installed grid.
+function freeSpace_dBm(mp, d) {
+  const dh = mp.ht - mp.hr;
+  let d3 = Math.sqrt(d * d + dh * dh); if (d3 < mp.dMin) d3 = mp.dMin;
+  return 10 * Math.log10(mp.k4 / (d3 * d3) * mp.link_mW);
+}
+let excessGrid = null, excessGridFor = null;
+function getDisplayGrid() {
+  const g = state.heatmapSignalGrid;
+  if (state.disp.mode !== 'excess' || !g) return g;
+  if (excessGrid && excessGridFor === g) return excessGrid;
+  const gw = state.heatmapGridW, gh = state.heatmapGridH, b = state.heatmapWorldBounds;
+  const mp = state.heatmapMp || modelParams, tx = state.heatmapTx || { x: state.antennaX, y: state.antennaY };
+  const out = new Float32Array(g.length);
+  let i = 0;
+  for (let gy = 0; gy < gh; gy++) {
+    const dy = b.y + b.h - (gy + 0.5) / gh * b.h - tx.y;
+    for (let gx = 0; gx < gw; gx++) {
+      const dx = b.x + (gx + 0.5) / gw * b.w - tx.x;
+      out[i] = freeSpace_dBm(mp, Math.sqrt(dx * dx + dy * dy)) - g[i]; i++;
+    }
+  }
+  excessGrid = out; excessGridFor = g;
+  return out;
+}
+
+// ===== Display: heatmap image =====
+// The value grid is interpolated in dB first and coloured afterwards, at up to
+// screen resolution, so colours never blend across a shadow edge or a wall.
+const heatCanvas = document.createElement('canvas');
+const heatCtx = heatCanvas.getContext('2d');
+let heatImg = null, heatImg32 = null, heatX0 = null, heatFx = null;
+function renderHeatImage() {
+  const g = state.heatmapSignalGrid;
+  if (!g) return;
+  const gw = state.heatmapGridW, gh = state.heatmapGridH;
+  const live = state.heatmapQuality === 'live';
+  const target = live ? 45000 : Math.min(600000, Math.max(60000, viewW * viewH));
+  let k = Math.round(Math.sqrt(target / (gw * gh))); if (k < 1) k = 1; else if (k > 8) k = 8;
+  const W = gw * k, H = gh * k;
+  if (!heatImg || heatCanvas.width !== W || heatCanvas.height !== H) {
+    heatCanvas.width = W; heatCanvas.height = H;
+    heatImg = heatCtx.createImageData(W, H);
+    heatImg32 = new Uint32Array(heatImg.data.buffer);
+    heatX0 = new Int32Array(W); heatFx = new Float32Array(W);
+  }
+  const V = getDisplayGrid();
+  const cov = state.disp.coverage, sens = state.disp.sens;
+  const S = (cov && V !== g) ? g : null;        // separate signal grid for the no-link test
+  const sameS = cov && V === g;
+  const out = heatImg32, X0 = heatX0, FX = heatFx;
+  for (let ox = 0; ox < W; ox++) {
+    let u = (ox + 0.5) / k - 0.5; if (u < 0) u = 0; else if (u > gw - 1) u = gw - 1;
+    let x0 = u | 0; if (x0 > gw - 2) x0 = gw - 2;
+    X0[ox] = x0; FX[ox] = u - x0;
+  }
+  let o = 0;
+  for (let oy = 0; oy < H; oy++) {
+    let w = (oy + 0.5) / k - 0.5; if (w < 0) w = 0; else if (w > gh - 1) w = gh - 1;
+    let y0 = w | 0; if (y0 > gh - 2) y0 = gh - 2;
+    const fy = w - y0, r0 = y0 * gw, r1 = r0 + gw;
+    for (let ox = 0; ox < W; ox++) {
+      const x0 = X0[ox], fx = FX[ox];
+      const a = V[r0 + x0], c = V[r1 + x0];
+      const top = a + (V[r0 + x0 + 1] - a) * fx, bot = c + (V[r1 + x0 + 1] - c) * fx;
+      const v = top + (bot - top) * fy;
+      let idx = ((v - VT_MIN) * VT_STEP + 0.5) | 0;
+      if (idx < 0) idx = 0; else if (idx >= VT_N) idx = VT_N - 1;
+      let dim = false;
+      if (sameS) dim = v < sens;
+      else if (S) {
+        const sa = S[r0 + x0], sc = S[r1 + x0];
+        const st = sa + (S[r0 + x0 + 1] - sa) * fx, sb = sc + (S[r1 + x0 + 1] - sc) * fx;
+        dim = st + (sb - st) * fy < sens;
+      }
+      out[o++] = dim ? dimTbl[idx] : colorTbl[idx];
+    }
+  }
+  heatCtx.putImageData(heatImg, 0, 0);
+  state.heatmapImage = heatCanvas;
+}
+
+// ===== Display: isolines (marching squares on the value grid) =====
+// Returns one flat array [x1, y1, x2, y2, ...] per level, in grid-index
+// coordinates (cell centres). Cells whose corners differ by more than maxJump dB
+// are skipped: they sit on a shadow edge, where a bundle of lines would pile up.
+function marchLevels(grid, gw, gh, levels, maxJump) {
+  const nL = levels.length, out = levels.map(() => []);
+  if (!nL) return out;
+  const L0 = levels[0], step = nL > 1 ? levels[1] - levels[0] : 1;
+  for (let gy = 0; gy < gh - 1; gy++) {
+    const r0 = gy * gw, r1 = r0 + gw;
+    for (let gx = 0; gx < gw - 1; gx++) {
+      const a = grid[r0 + gx], b = grid[r0 + gx + 1], c = grid[r1 + gx + 1], d = grid[r1 + gx];   // TL, TR, BR, BL
+      let lo = a < b ? a : b; if (c < lo) lo = c; if (d < lo) lo = d;
+      let hi = a > b ? a : b; if (c > hi) hi = c; if (d > hi) hi = d;
+      if (hi - lo > maxJump) continue;
+      let li = nL > 1 ? Math.ceil((lo - L0) / step) : 0; if (li < 0) li = 0;
+      for (; li < nL; li++) {
+        const L = levels[li];
+        if (L > hi) break;
+        if (L <= lo) continue;
+        const idx = (a >= L ? 8 : 0) | (b >= L ? 4 : 0) | (c >= L ? 2 : 0) | (d >= L ? 1 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const seg = out[li];
+        const tx = gx + (L - a) / (b - a), ry = gy + (L - b) / (c - b), bx = gx + (L - d) / (c - d), ly = gy + (L - a) / (d - a);
+        switch (idx) {
+          case 1: case 14: seg.push(gx, ly, bx, gy + 1); break;
+          case 2: case 13: seg.push(bx, gy + 1, gx + 1, ry); break;
+          case 3: case 12: seg.push(gx, ly, gx + 1, ry); break;
+          case 4: case 11: seg.push(tx, gy, gx + 1, ry); break;
+          case 6: case 9:  seg.push(tx, gy, bx, gy + 1); break;
+          case 7: case 8:  seg.push(gx, ly, tx, gy); break;
+          case 5:  seg.push(gx, ly, tx, gy, bx, gy + 1, gx + 1, ry); break;
+          case 10: seg.push(tx, gy, gx + 1, ry, gx, ly, bx, gy + 1); break;
+        }
+      }
+    }
+  }
+  return out;
+}
+// Index of the segment that a ray from (ox, oy) at angle `ang` crosses, or -1
+function pickOnRay(segs, ox, oy, ang, minT) {
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  let best = -1, bs = 1.5;
+  for (let i = 0; i < segs.length; i += 4) {
+    const mx = (segs[i] + segs[i + 2]) / 2 - ox, my = (segs[i + 1] + segs[i + 3]) / 2 - oy;
+    if (mx * dx + my * dy <= minT) continue;
+    const p = Math.abs(mx * dy - my * dx);
+    if (p < bs) { bs = p; best = i; }
+  }
+  return best;
+}
+
+// Lightly smoothed copy of a grid ([1 2 1] / 4 in each direction), cached per grid.
+// Isolines are traced on it so that they do not zigzag along the cell staircase of
+// a shadow or reflection boundary. The heatmap itself is never smoothed.
+let smoothSrc = null, smoothOut = null;
+function smoothedGrid(grid, gw, gh) {
+  if (smoothSrc === grid && smoothOut) return smoothOut;
+  const tmp = new Float32Array(grid.length), out = new Float32Array(grid.length);
+  for (let y = 0; y < gh; y++) {
+    const r = y * gw;
+    tmp[r] = (3 * grid[r] + grid[r + 1]) / 4; tmp[r + gw - 1] = (3 * grid[r + gw - 1] + grid[r + gw - 2]) / 4;
+    for (let x = 1; x < gw - 1; x++) tmp[r + x] = (grid[r + x - 1] + 2 * grid[r + x] + grid[r + x + 1]) / 4;
+  }
+  for (let x = 0; x < gw; x++) {
+    out[x] = (3 * tmp[x] + tmp[gw + x]) / 4; out[(gh - 1) * gw + x] = (3 * tmp[(gh - 1) * gw + x] + tmp[(gh - 2) * gw + x]) / 4;
+  }
+  for (let y = 1; y < gh - 1; y++) {
+    const r = y * gw;
+    for (let x = 0; x < gw; x++) out[r + x] = (tmp[r - gw + x] + 2 * tmp[r + x] + tmp[r + gw + x]) / 4;
+  }
+  smoothSrc = grid; smoothOut = out;
+  return out;
+}
+
+// Isoline layer. For a finished pass (draft / full) the heatmap image, the isolines
+// and their labels are composed once into one canvas (ovCanvas) covering the same
+// world rectangle as the grid, so a frame costs a single image blit. During a
+// gesture (live grid, a few thousand cells) the isolines are stroked straight onto
+// the map each frame instead, which is cheaper than a second full-screen blit.
+const ovCanvas = document.createElement('canvas');
+const ovCtx = ovCanvas.getContext('2d');
+let ovMode = 'none';            // 'none' | 'baked' | 'vector'
+let ovSegs = null;              // { thin: [segs per level], cov: segs, gw, gh } for 'vector'
+function tracePath(c, segs, kx, ky, ox, oy) {
+  c.beginPath();
+  for (let i = 0; i < segs.length; i += 4) {
+    c.moveTo(ox + (segs[i] + 0.5) * kx, oy + (segs[i + 1] + 0.5) * ky);
+    c.lineTo(ox + (segs[i + 2] + 0.5) * kx, oy + (segs[i + 3] + 0.5) * ky);
+  }
+}
+function buildOverlay() {
+  ovMode = 'none'; ovSegs = null;
+  const g = state.heatmapSignalGrid, b = state.heatmapWorldBounds, d = state.disp;
+  if (!g || !b || (!d.contours && !d.coverage)) return;
+  const gw = state.heatmapGridW, gh = state.heatmapGridH;
+  const live = state.heatmapQuality === 'live';
+  let thin = [], levels = [], cov = [];
+  // While a gesture is in progress only the Rx limit line is drawn; the 10 dB
+  // contours come back with the draft pass a moment after the gesture ends.
+  if (d.contours && !live) {
+    const [lo, hi] = displayRange(), V = getDisplayGrid();
+    for (let L = Math.ceil(lo / 10) * 10; L <= hi; L += 10) levels.push(L);
+    thin = marchLevels(smoothedGrid(V, gw, gh), gw, gh, levels, 4);
+  }
+  if (d.coverage) cov = marchLevels(g, gw, gh, [d.sens], Infinity)[0];
+  if (live) { if (cov.length) { ovSegs = { cov, gw, gh }; ovMode = 'vector'; } return; }
+
+  const s = Math.min(dpr, 2);
+  const W = Math.round(Math.max(16, Math.min(2400, b.w * state.zoom)) * s);
+  const H = Math.round(Math.max(16, Math.min(2400, b.h * state.zoom)) * s);
+  if (ovCanvas.width !== W || ovCanvas.height !== H) { ovCanvas.width = W; ovCanvas.height = H; }
+  else ovCtx.clearRect(0, 0, W, H);
+  const c = ovCtx, kx = W / gw, ky = H / gh;
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  c.drawImage(heatCanvas, 0, 0, W, H);
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  const labels = [];
+  const tx = state.heatmapTx || { x: state.antennaX, y: state.antennaY };
+  const tgx = (tx.x - b.x) / b.w * gw - 0.5, tgy = (b.y + b.h - tx.y) / b.h * gh - 0.5;
+  const wantLabel = (segs, text, angles, bold) => {
+    for (const ang of angles) {
+      const i = pickOnRay(segs, tgx, tgy, ang, Math.max(3, 40 * s / kx));
+      if (i >= 0) labels.push({ x: ((segs[i] + segs[i + 2]) / 2 + 0.5) * kx, y: ((segs[i + 1] + segs[i + 3]) / 2 + 0.5) * ky, text, bold });
+    }
+  };
+  c.strokeStyle = 'rgba(0,0,0,0.38)'; c.lineWidth = 2.4 * s;
+  for (const segs of thin) if (segs.length) { tracePath(c, segs, kx, ky, 0, 0); c.stroke(); }
+  c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1 * s;
+  for (let i = 0; i < thin.length; i++) {
+    if (!thin[i].length) continue;
+    tracePath(c, thin[i], kx, ky, 0, 0); c.stroke();
+    wantLabel(thin[i], String(levels[i]), [-0.42, Math.PI - 0.42], false);
+  }
+  if (cov.length) {
+    c.strokeStyle = 'rgba(0,0,0,0.8)'; c.lineWidth = 5 * s; tracePath(c, cov, kx, ky, 0, 0); c.stroke();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2.6 * s; tracePath(c, cov, kx, ky, 0, 0); c.stroke();
+    wantLabel(cov, 'Rx limit ' + d.sens + ' dBm', [0.9, Math.PI + 0.9], true);
+  }
+  // labels: bold ones first so they win collisions
+  labels.sort((p, q) => (q.bold ? 1 : 0) - (p.bold ? 1 : 0));
+  const placed = [];
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const lb of labels) {
+    c.font = (lb.bold ? 'bold ' : '') + Math.round(10.5 * s) + 'px Consolas, Menlo, monospace';
+    const tw = c.measureText(lb.text).width + 8 * s, th = 14 * s;
+    const x = Math.max(tw / 2 + 2, Math.min(W - tw / 2 - 2, lb.x)), y = Math.max(th / 2 + 2, Math.min(H - th / 2 - 2, lb.y));
+    if (placed.some((r) => Math.abs(r.x - x) < (r.w + tw) / 2 + 4 * s && Math.abs(r.y - y) < (r.h + th) / 2 + 2 * s)) continue;
+    placed.push({ x, y, w: tw, h: th });
+    c.fillStyle = 'rgba(10,12,18,0.82)'; c.fillRect(x - tw / 2, y - th / 2, tw, th);
+    c.fillStyle = '#fff'; c.fillText(lb.text, x, y + 0.5 * s);
+  }
+  c.textBaseline = 'alphabetic';
+  state.heatmapImage = ovCanvas;
+  ovMode = 'baked';
+}
+
+// Rebuild everything that depends on the display settings (not on the grid alone)
+function refreshDisplay() {
+  rebuildColorTable();
+  renderHeatImage();
+  buildOverlay();
+  drawLegend();
+  if (profile) drawProfile();
   requestRender();
 }
+function recolorizeHeatmap() { refreshDisplay(); }
 
 // ===== Heatmap Computation =====
 function getViewBounds() {
@@ -1217,13 +1691,27 @@ function getViewBounds() {
   return { x: wx1 - pad, y: wy1 - pad, w: (wx2 - wx1) + 2 * pad, h: (wy2 - wy1) + 2 * pad };
 }
 
+// Every finished grid (live, draft or full) goes through here. The display caches
+// that depend on the grid are rebuilt: the excess-loss grid, the coloured heatmap
+// image and the isoline layer. state.heatmapTx / heatmapMp record the transmitter
+// position and compiled parameters the grid was computed with.
+const dispTiming = {};   // last display-build cost per quality, for profiling
 function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
   state.heatmapSignalGrid = signalGrid;
   state.heatmapGridW = gridW;
   state.heatmapGridH = gridH;
   state.heatmapWorldBounds = bounds;
   state.heatmapQuality = quality;
-  state.heatmapImage = colorizeSignalGrid(signalGrid, gridW, gridH, state.heatOpacity, state.sigMin, state.sigMax);
+  state.heatmapTx = state.scene ? { x: state.scene.ax, y: state.scene.ay } : { x: state.antennaX, y: state.antennaY };
+  state.heatmapMp = modelParams;
+  excessGrid = null; excessGridFor = null;
+  const t0 = performance.now();
+  renderHeatImage();
+  const t1 = performance.now();
+  buildOverlay();
+  dispTiming[quality] = { heatMs: t1 - t0, overlayMs: performance.now() - t1, gridW, gridH, imageW: heatCanvas.width, imageH: heatCanvas.height };
+  if (quality !== 'live') { updateProbePanel(); if (state.disp.profile) computeProfile(); }
+  else if (profile) profileBox.classList.add('stale');
 }
 
 function startHeatmapCompute(quality) {
@@ -1314,8 +1802,8 @@ function computeLive() {
       grid[i++] = computeSignalAt(bounds.x + (gx + 0.5) / gridW * bounds.w, wy, 1, scene, mp);
     }
   }
+  const dt = Math.max(0.5, performance.now() - t0);   // model time only: display work is not charged to the budget
   installHeatmap(grid, gridW, gridH, bounds, 'live');
-  const dt = Math.max(0.5, performance.now() - t0);
   const target = liveCells * LIVE_BUDGET_MS / dt;
   liveCells = Math.max(LIVE_MIN_CELLS, Math.min(LIVE_MAX_CELLS, 0.6 * liveCells + 0.4 * target));
 }
@@ -1331,9 +1819,16 @@ function liveUpdate() {
   settleTimer = setTimeout(() => scheduleCompute('draft'), 250);
 }
 
+// Status chip. Amber while what is on screen is still a preview (coarser grid,
+// one wall bounce); it turns green and fades out once the final pass is shown.
 function setStatus(s) {
-  if (s === 'computing') { statusDot.className = 'dot computing'; statusText.textContent = 'Computing...'; }
-  else { statusDot.className = 'dot ready'; statusText.textContent = state.heatmapQuality === 'full' ? 'Ready (Full)' : 'Ready (Draft)'; }
+  let dot, text, cls;
+  if (s === 'computing') { dot = 'dot computing'; text = state.heatmapQuality === 'full' ? 'Updating' : 'Preview, refining'; cls = 'busy'; }
+  else if (state.heatmapQuality === 'full') { dot = 'dot ready'; text = 'Final'; cls = 'final'; }
+  else { dot = 'dot preview'; text = 'Preview, refining'; cls = 'busy'; }
+  if (statusDot.className !== dot) statusDot.className = dot;
+  if (statusText.textContent !== text) statusText.textContent = text;
+  if (statusBadge.className !== cls) statusBadge.className = cls;
 }
 
 
@@ -1343,39 +1838,138 @@ function requestRender() {
   if (!renderRequested) { renderRequested = true; requestAnimationFrame(render); }
 }
 
+// Breakdown at each pinned probe, refreshed once per frame
+let probeBd = [];
+
 function render() {
   renderRequested = false;
   if (liveRequested) { liveRequested = false; computeLive(); }
+  measureOverlays(false);
+  if (!state.scene) rebuildSceneCache();
+  probeBd = state.probes.map((p) => computeBreakdownAt(p.x, p.y, state.scene, modelParams, 2));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0a0a12';
   ctx.fillRect(0, 0, viewW, viewH);
-  drawGrid();
   drawHeatmap();
+  drawGrid();
   drawBuildings();
+  drawLinks();
   drawAntenna();
-  drawProbe();
+  drawProbes();
+  drawGridLabels();
+  drawEdgeChips();
   updateScaleBar();
   updateReadout();
   updateUI();
+  updateDodging();
 }
 
+// Text that stays readable on any heatmap colour: light fill, dark outline
+function haloText(text, x, y, fill, font, align) {
+  ctx.font = font; ctx.textAlign = align || 'center';
+  ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(6,8,14,0.92)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill; ctx.fillText(text, x, y);
+}
+
+// Positions of the HTML overlays in canvas CSS pixels, re-measured a few times a
+// second at most. Used to keep labels out from under them and to fade an overlay
+// that sits on top of the selected building or the active probe.
+let ovRects = [], ovRectsT = -1e9, readoutHome = null;
+function measureOverlays(force) {
+  const now = performance.now();
+  if (!force && now - ovRectsT < 300) return;
+  ovRectsT = now;
+  const base = mapWrap.getBoundingClientRect();
+  ovRects = [];
+  const els = [readoutEl, legendEl, document.getElementById('scaleBar'), profileBox];
+  if (!statusBadge.classList.contains('final')) els.push(statusBadge);
+  if (!phoneLayout()) els.push(controlPanel);
+  for (const el of els) {
+    if (el.hidden) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const q = { el, x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height };
+    ovRects.push(q);
+    if (el === readoutEl && !readoutEl.classList.contains('dodge')) readoutHome = q;
+  }
+}
+function underOverlay(x, y, pad) {
+  for (const r of ovRects) if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) return true;
+  return false;
+}
+function overlayRect(el) { for (const r of ovRects) if (r.el === el) return r; return null; }
+
+// Fade the legend / readout when they cover the selected building's handles; on
+// phones move the readout out of the way when the active probe is underneath it.
+function updateDodging() {
+  let box = null;
+  if (state.selectedBuilding >= 0 && state.buildings[state.selectedBuilding]) {
+    let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+    for (const [wx, wy] of getBuildingCorners(state.buildings[state.selectedBuilding])) {
+      const [sx, sy] = worldToScreen(wx, wy);
+      if (sx < x1) x1 = sx; if (sx > x2) x2 = sx; if (sy < y1) y1 = sy; if (sy > y2) y2 = sy;
+    }
+    box = [x1 - 10, y1 - 10, x2 + 10, y2 + 10];
+  }
+  const hits = (r) => !!(r && box && box[0] < r.x + r.w && box[2] > r.x && box[1] < r.y + r.h && box[3] > r.y);
+  const lg = overlayRect(legendEl), ro = overlayRect(readoutEl);
+  let roGhost = hits(ro), dodge = false;
+  const p = state.probe;
+  if (p && readoutHome) {
+    const [sx, sy] = worldToScreen(p.x, p.y), h = readoutHome;
+    const under = sx > h.x - 16 && sx < h.x + h.w + 16 && sy > h.y - 34 && sy < h.y + h.h + 20;
+    if (phoneLayout()) dodge = under; else if (under) roGhost = true;
+  }
+  if (legendEl.classList.contains('ghost') !== hits(lg)) legendEl.classList.toggle('ghost', hits(lg));
+  if (readoutEl.classList.contains('ghost') !== roGhost) readoutEl.classList.toggle('ghost', roGhost);
+  if (readoutEl.classList.contains('dodge') !== dodge) { readoutEl.classList.toggle('dodge', dodge); ovRectsT = -1e9; }
+}
+
+// Grid lines are anchored at the transmitter, so the labels along the edges read
+// as metres from the TX.
+function gridSpacing() {
+  const ppm = state.zoom;
+  if (ppm < 2) return 50; if (ppm < 5) return 20; if (ppm < 10) return 10;
+  if (ppm < 25) return 5; if (ppm < 50) return 2;
+  return 1;
+}
 function drawGrid() {
   const [wx1, wy1] = screenToWorld(0, viewH);
   const [wx2, wy2] = screenToWorld(viewW, 0);
-  let spacing = 1;
-  const ppm = state.zoom;
-  if (ppm < 2) spacing = 50; else if (ppm < 5) spacing = 20; else if (ppm < 10) spacing = 10;
-  else if (ppm < 25) spacing = 5; else if (ppm < 50) spacing = 2;
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1; ctx.beginPath();
-  const startX = Math.floor(wx1 / spacing) * spacing, startY = Math.floor(wy1 / spacing) * spacing;
-  for (let wx = startX; wx <= wx2; wx += spacing) { const [sx] = worldToScreen(wx, 0); ctx.moveTo(Math.round(sx)+0.5, 0); ctx.lineTo(Math.round(sx)+0.5, viewH); }
-  for (let wy = startY; wy <= wy2; wy += spacing) { const [,sy] = worldToScreen(0, wy); ctx.moveTo(0, Math.round(sy)+0.5); ctx.lineTo(viewW, Math.round(sy)+0.5); }
+  const sp = gridSpacing(), ax = state.antennaX, ay = state.antennaY;
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let k = Math.ceil((wx1 - ax) / sp); ax + k * sp <= wx2; k++) { const [sx] = worldToScreen(ax + k * sp, 0); ctx.moveTo(Math.round(sx) + 0.5, 0); ctx.lineTo(Math.round(sx) + 0.5, viewH); }
+  for (let k = Math.ceil((wy1 - ay) / sp); ay + k * sp <= wy2; k++) { const [, sy] = worldToScreen(0, ay + k * sp); ctx.moveTo(0, Math.round(sy) + 0.5); ctx.lineTo(viewW, Math.round(sy) + 0.5); }
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 1; ctx.beginPath();
-  const [ox, oy] = worldToScreen(0, 0);
-  ctx.moveTo(Math.round(ox)+0.5, 0); ctx.lineTo(Math.round(ox)+0.5, viewH);
-  ctx.moveTo(0, Math.round(oy)+0.5); ctx.lineTo(viewW, Math.round(oy)+0.5);
+  ctx.strokeStyle = 'rgba(255,255,255,0.24)'; ctx.lineWidth = 1; ctx.beginPath();
+  const [ox, oy] = worldToScreen(ax, ay);
+  ctx.moveTo(Math.round(ox) + 0.5, 0); ctx.lineTo(Math.round(ox) + 0.5, viewH);
+  ctx.moveTo(0, Math.round(oy) + 0.5); ctx.lineTo(viewW, Math.round(oy) + 0.5);
   ctx.stroke();
+}
+function drawGridLabels() {
+  const [wx1, wy1] = screenToWorld(0, viewH);
+  const [wx2, wy2] = screenToWorld(viewW, 0);
+  const sp = gridSpacing(), ax = state.antennaX, ay = state.antennaY;
+  let every = 1; for (const m of [1, 2, 5, 10, 20]) { every = m; if (sp * m * state.zoom >= 58) break; }
+  const font = '10px Consolas, Menlo, monospace', fill = '#e8ecf4';
+  const phone = phoneLayout();
+  const yb = viewH - 5;
+  let first = true;
+  for (let k = Math.ceil((wx1 - ax) / sp); ax + k * sp <= wx2; k++) {
+    if (k % every) continue;
+    const [sx] = worldToScreen(ax + k * sp, 0);
+    if (sx < 22 || sx > viewW - 22 || underOverlay(sx, yb - 4, 16)) continue;
+    haloText(k * sp + (first ? ' m' : ''), sx, yb, fill, font, 'center'); first = false;
+  }
+  const xe = phone ? 5 : viewW - 5;
+  for (let k = Math.ceil((wy1 - ay) / sp); ay + k * sp <= wy2; k++) {
+    if (k % every) continue;
+    const [, sy] = worldToScreen(0, ay + k * sp);
+    if (sy < 16 || sy > viewH - 22 || underOverlay(xe, sy, 14)) continue;
+    haloText(String(k * sp), xe, sy + 3.5, fill, font, phone ? 'left' : 'right');
+  }
 }
 
 function drawHeatmap() {
@@ -1385,6 +1979,13 @@ function drawHeatmap() {
   const [sx2, sy2] = worldToScreen(b.x + b.w, b.y);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(state.heatmapImage, sx1, sy1, sx2 - sx1, sy2 - sy1);
+  if (ovMode === 'vector' && ovSegs) {
+    const kx = (sx2 - sx1) / ovSegs.gw, ky = (sy2 - sy1) / ovSegs.gh;
+    ctx.lineCap = 'round';
+    tracePath(ctx, ovSegs.cov, kx, ky, sx1, sy1);
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.stroke();
+  }
 }
 
 function drawBuildings() {
@@ -1400,65 +2001,54 @@ function drawBuildings() {
     ctx.translate(scx, scy);
     ctx.rotate(-a); // negate because screen Y is flipped
 
-    if (selected) { ctx.fillStyle = 'rgba(80, 90, 110, 0.85)'; ctx.strokeStyle = '#4af'; ctx.lineWidth = 2; }
-    else { ctx.fillStyle = 'rgba(60, 65, 80, 0.8)'; ctx.strokeStyle = '#556'; ctx.lineWidth = 1; }
+    // Translucent fill so the indoor signal shows through; the outline carries the shape
+    ctx.fillStyle = selected ? 'rgba(70, 120, 180, 0.30)' : 'rgba(8, 10, 18, 0.30)';
     ctx.fillRect(-sw/2, -sh/2, sw, sh);
+    ctx.lineJoin = 'miter';
+    ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)'; ctx.lineWidth = selected ? 5 : 4;
+    ctx.strokeRect(-sw/2, -sh/2, sw, sh);
+    ctx.strokeStyle = selected ? '#4af' : '#eef1f7'; ctx.lineWidth = selected ? 2.5 : 1.6;
     ctx.strokeRect(-sw/2, -sh/2, sw, sh);
 
-    // Dimension label
-    if (state.zoom > 2) {
-      ctx.fillStyle = '#aaa'; ctx.font = '10px Consolas, monospace'; ctx.textAlign = 'center';
-      const label = `${b.w.toFixed(0)}x${b.h.toFixed(0)}m`;
-      const angleLabel = a !== 0 ? ` ${(a * 180 / Math.PI).toFixed(0)}°` : '';
-      ctx.fillText(label + angleLabel, 0, 3);
+    // Dimension label, whenever it fits inside the outline
+    if (sh >= 15) {
+      const font = '11px Consolas, Menlo, monospace';
+      ctx.font = font;
+      const dims = `${b.w.toFixed(0)}x${b.h.toFixed(0)}`;
+      const long = dims + ' m' + (a !== 0 ? ` ${(a * 180 / Math.PI).toFixed(0)}\u00B0` : '');
+      const label = ctx.measureText(long).width + 8 <= sw ? long : (ctx.measureText(dims).width + 6 <= sw ? dims : '');
+      if (label) haloText(label, 0, 4, '#ffffff', font, 'center');
     }
 
     // Resize handles
     if (selected) {
       const hs = handleSize();
-      ctx.fillStyle = '#4af';
+      ctx.fillStyle = '#4af'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
       const corners = [[-sw/2,-sh/2],[sw/2,-sh/2],[sw/2,sh/2],[-sw/2,sh/2]];
-      for (const [hx,hy] of corners) ctx.fillRect(hx-hs, hy-hs, hs*2, hs*2);
-      ctx.fillStyle = 'rgba(68,170,255,0.7)';
+      for (const [hx,hy] of corners) { ctx.fillRect(hx-hs, hy-hs, hs*2, hs*2); ctx.strokeRect(hx-hs+0.5, hy-hs+0.5, hs*2-1, hs*2-1); }
       const mids = [[0,-sh/2],[0,sh/2],[-sw/2,0],[sw/2,0]];
-      for (const [hx,hy] of mids) ctx.fillRect(hx-hs+1, hy-hs+1, (hs-1)*2, (hs-1)*2);
+      for (const [hx,hy] of mids) { ctx.fillRect(hx-hs+1, hy-hs+1, (hs-1)*2, (hs-1)*2); ctx.strokeRect(hx-hs+1.5, hy-hs+1.5, (hs-1)*2-1, (hs-1)*2-1); }
     }
 
     ctx.restore();
 
     // Rotation handle (drawn in screen space, above the building)
     if (selected) {
-      // Top center of building in world coords
-      const localTopX = 0, localTopY = b.h / 2;
+      const [handleSx, handleSy] = getRotationHandlePos(b);
       const cosA = Math.cos(a), sinA = Math.sin(a);
-      const topWx = cx + localTopX * cosA - localTopY * sinA;
-      const topWy = cy + localTopX * sinA + localTopY * cosA;
-      const [topSx, topSy] = worldToScreen(topWx, topWy);
-
-      // Offset further in the same direction (upward in local frame -> screen)
-      const upDirSx = topSx - scx, upDirSy = topSy - scy;
-      const upLen = Math.sqrt(upDirSx * upDirSx + upDirSy * upDirSy);
-      let handleSx, handleSy;
-      if (upLen > 1) {
-        handleSx = topSx + (upDirSx / upLen) * rotOffset();
-        handleSy = topSy + (upDirSy / upLen) * rotOffset();
-      } else {
-        handleSx = topSx;
-        handleSy = topSy - rotOffset();
-      }
+      const [topSx, topSy] = worldToScreen(cx - (b.h / 2) * sinA, cy + (b.h / 2) * cosA);
 
       // Stem line
       ctx.beginPath();
       ctx.moveTo(topSx, topSy);
       ctx.lineTo(handleSx, handleSy);
-      ctx.strokeStyle = 'rgba(255, 170, 0, 0.6)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = 3.5; ctx.stroke();
+      ctx.strokeStyle = '#fa0'; ctx.lineWidth = 1.5; ctx.stroke();
 
       // Handle circle
       ctx.beginPath();
       ctx.arc(handleSx, handleSy, rotRadius(), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 170, 0, 0.9)';
+      ctx.fillStyle = 'rgba(255, 170, 0, 0.95)';
       ctx.fill();
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 1.5;
@@ -1476,16 +2066,72 @@ function drawBuildings() {
 
 function drawAntenna() {
   const [sx, sy] = worldToScreen(state.antennaX, state.antennaY);
-  for (let i = 3; i >= 0; i--) {
-    ctx.beginPath(); ctx.arc(sx, sy, 6 + i * 5, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(255, 100, 100, ${0.15 + i * 0.05})`; ctx.lineWidth = 1.5; ctx.stroke();
+  if (sx < -30 || sy < -30 || sx > viewW + 30 || sy > viewH + 30) return;   // off screen: see drawEdgeChips
+  for (let i = 2; i >= 0; i--) {
+    ctx.beginPath(); ctx.arc(sx, sy, 7 + i * 5, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.75 - i * 0.2})`; ctx.lineWidth = 1.2; ctx.stroke();
   }
-  ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-  ctx.fillStyle = '#f44'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = '#f88'; ctx.font = 'bold 11px Segoe UI, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('TX', sx, sy - 28);
-  ctx.fillStyle = '#aaa'; ctx.font = '10px Consolas, monospace';
-  ctx.fillText(`${params.txPower_dBm} dBm`, sx, sy - 16);
+  ctx.beginPath(); ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#f33'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  haloText('TX', sx, sy - 35, '#ffffff', 'bold 12px Segoe UI, Arial, sans-serif', 'center');
+  haloText(`${params.txPower_dBm} dBm`, sx, sy - 22, '#ffffff', '11px Consolas, Menlo, monospace', 'center');
+}
+
+// Lines on the map that belong to the probes: the A to B profile line and, for the
+// active probe, the straight ray from the transmitter when that ray is the
+// strongest path (direct, through a building, or over the rooftops).
+function dashedLine(x1, y1, x2, y2, dash, color, width) {
+  ctx.save();
+  ctx.setLineDash(dash); ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = width + 2.5; ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  ctx.restore();
+}
+const RAY_DASH = { direct: [], through: [9, 5], rooftop: [2, 5] };
+function drawLinks() {
+  if (state.disp.profile && state.probes.length >= 2) {
+    const [x1, y1] = worldToScreen(state.probes[0].x, state.probes[0].y);
+    const [x2, y2] = worldToScreen(state.probes[1].x, state.probes[1].y);
+    dashedLine(x1, y1, x2, y2, [4, 4], '#8cf', 2);
+  }
+  const p = state.probe, bd = probeBd[state.activeProbe];
+  if (p && bd && RAY_DASH[bd.dominant]) {
+    const [x1, y1] = worldToScreen(state.antennaX, state.antennaY);
+    const [x2, y2] = worldToScreen(p.x, p.y);
+    dashedLine(x1, y1, x2, y2, RAY_DASH[bd.dominant], '#ffffff', 1.5);
+  }
+}
+
+// A small arrow at the edge of the map pointing at something that is off screen
+function edgeChip(sx, sy, label, color) {
+  if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) return;
+  const cx = viewW / 2, cy = viewH / 2, dx = sx - cx, dy = sy - cy, m = 22;
+  const k = Math.min((cx - m) / Math.max(1e-6, Math.abs(dx)), (cy - m) / Math.max(1e-6, Math.abs(dy)));
+  const ex = cx + dx * k, ey = cy + dy * k, ang = Math.atan2(dy, dx);
+  ctx.save();
+  ctx.translate(ex, ey); ctx.rotate(ang);
+  ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-4, -8); ctx.lineTo(-4, 8); ctx.closePath();
+  ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.restore();
+  const font = 'bold 11px Consolas, Menlo, monospace';
+  ctx.font = font;
+  const tw = ctx.measureText(label).width;
+  const lx = Math.max(tw / 2 + 4, Math.min(viewW - tw / 2 - 4, ex - Math.cos(ang) * (tw / 2 + 12)));
+  const ly = Math.max(14, Math.min(viewH - 6, ey - Math.sin(ang) * 20 + 4));
+  haloText(label, lx, ly, '#ffffff', font, 'center');
+}
+function fmtDist(d) { return d < 10 ? d.toFixed(1) : d < 1000 ? String(Math.round(d)) : (d / 1000).toFixed(2) + 'k'; }
+function drawEdgeChips() {
+  const [cwx, cwy] = screenToWorld(viewW / 2, viewH / 2);
+  const [ax, ay] = worldToScreen(state.antennaX, state.antennaY);
+  edgeChip(ax, ay, 'TX ' + fmtDist(Math.hypot(state.antennaX - cwx, state.antennaY - cwy)) + ' m', '#f33');
+  for (let i = 0; i < state.probes.length; i++) {
+    const [sx, sy] = worldToScreen(state.probes[i].x, state.probes[i].y);
+    const bd = probeBd[i];
+    edgeChip(sx, sy, PROBE_LETTERS[i] + (bd ? ' ' + roundDb(bd.total_dBm) + ' dBm' : ''), '#8cf');
+  }
 }
 
 function updateScaleBar() {
@@ -1494,23 +2140,97 @@ function updateScaleBar() {
   const candidates = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
   niceMeters = candidates[0];
   for (const c of candidates) if (c <= meters * 1.5) niceMeters = c;
-  scaleBarBar.style.width = niceMeters * state.zoom + 'px';
-  scaleBarLabel.textContent = niceMeters >= 1 ? `${niceMeters} m` : `${(niceMeters * 100).toFixed(0)} cm`;
+  const w = niceMeters * state.zoom + 'px';
+  if (scaleBarBar.style.width !== w) scaleBarBar.style.width = w;
+  const t = niceMeters >= 1 ? `${niceMeters} m` : `${(niceMeters * 100).toFixed(0)} cm`;
+  if (scaleBarLabel.textContent !== t) scaleBarLabel.textContent = t;
 }
 
 // ===== Legend =====
+// Drawn with the same lookup table, at the same opacity over the same background
+// as the map. Arrow-shaped ends show the colours used below and above the range.
+// The static part is cached; only the caret (value under the probe or cursor)
+// is repainted when the readout changes.
+const legendBase = document.createElement('canvas');
+let legendGeom = null, legendCaretV = null;
 function drawLegend() {
-  const lctx = legendCanvas.getContext('2d');
-  const w = legendCanvas.width, h = legendCanvas.height;
-  const imgData = lctx.createImageData(w, h);
-  const data = imgData.data;
-  for (let x = 0; x < w; x++) {
-    const sig = state.sigMin + (x / (w - 1)) * (state.sigMax - state.sigMin);
-    const [r, g, b] = signalToColor(sig, 1.0);
-    for (let y = 0; y < h; y++) { const idx = (y * w + x) * 4; data[idx] = r; data[idx+1] = g; data[idx+2] = b; data[idx+3] = 255; }
+  const vertical = phoneLayout();
+  const d = state.disp, [lo, hi] = displayRange(), excess = d.mode === 'excess';
+  const unit = excess ? 'dB' : 'dBm';
+  const cssW = vertical ? 44 : 250, cssH = vertical ? Math.round(Math.max(96, Math.min(150, viewH * 0.42))) : 49;
+  const s = Math.max(1, dpr), W = Math.round(cssW * s), H = Math.round(cssH * s);
+  for (const cv of [legendCanvas, legendBase]) { if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; } }
+  legendCanvas.style.width = cssW + 'px'; legendCanvas.style.height = cssH + 'px';
+  const c = legendBase.getContext('2d');
+  c.setTransform(s, 0, 0, s, 0, 0); c.clearRect(0, 0, cssW, cssH);
+  // Main axis runs a0 (value lo) -> a1 (value hi); the bar is `th` thick at cross position `cp`
+  const cap = vertical ? 8 : 10, th = vertical ? 9 : 11;
+  const a0 = vertical ? cssH - 5 - cap : 6 + cap, a1 = vertical ? 15 + cap : cssW - 6 - cap, cp = vertical ? 7 : 19;
+  const pos = (v) => a0 + (v - lo) / (hi - lo) * (a1 - a0);
+  const n = Math.ceil(Math.abs(a1 - a0) * s), sgn = a1 > a0 ? 1 : -1;
+  for (let i = 0; i < n; i++) {
+    c.fillStyle = valueColorCss(lo + (i + 0.5) / n * (hi - lo));
+    const p = a0 + sgn * i / s;
+    if (vertical) c.fillRect(cp, p - 1 / s, th, 1 / s + 0.5); else c.fillRect(p, cp, 1 / s + 0.5, th);
   }
-  lctx.putImageData(imgData, 0, 0);
-  legMin.textContent = state.sigMin; legMax.textContent = state.sigMax;
+  // out-of-range ends
+  const tri = (base, tip, color) => {
+    c.beginPath();
+    if (vertical) { c.moveTo(cp, base); c.lineTo(cp + th, base); c.lineTo(cp + th / 2, tip); }
+    else { c.moveTo(base, cp); c.lineTo(base, cp + th); c.lineTo(tip, cp + th / 2); }
+    c.closePath(); c.fillStyle = color; c.fill(); c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 0.75; c.stroke();
+  };
+  tri(a0 - sgn * 1.5, a0 - sgn * (cap + 1.5), valueColorCss(lo - 1));
+  tri(a1 + sgn * 1.5, a1 + sgn * (cap + 1.5), valueColorCss(hi + 1));
+  // ticks and labels
+  let step = (hi - lo) > 80 ? 20 : 10;
+  if (vertical && (hi - lo) / step > (cssH - 40) / 14) step *= 2;
+  if (!vertical && (hi - lo) / step > 8) step = 20;
+  c.font = '10px Consolas, Menlo, monospace'; c.fillStyle = '#e8ecf4'; c.strokeStyle = '#e8ecf4'; c.lineWidth = 1;
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) {
+    const p = pos(v);
+    c.beginPath();
+    if (vertical) { c.moveTo(cp + th, p); c.lineTo(cp + th + 3, p); c.stroke(); c.textAlign = 'left'; c.fillText(String(v), cp + th + 4, p + 3.5); }
+    else { c.moveTo(p, cp + th); c.lineTo(p, cp + th + 3); c.stroke(); c.textAlign = 'center'; c.fillText(String(v), p, cp + th + 14); }
+  }
+  // title with units
+  c.font = '10.5px Segoe UI, Arial, sans-serif'; c.fillStyle = '#e8ecf4';
+  if (vertical) { c.textAlign = 'center'; c.fillText(unit, cssW / 2, 10); }
+  else { c.textAlign = 'left'; c.fillText(excess ? 'Excess loss vs free space (dB)' : 'Signal strength (dBm)', 6, 10); }
+  // receiver sensitivity marker (signal mode)
+  if (!excess && d.coverage && d.sens >= lo && d.sens <= hi) {
+    const p = pos(d.sens);
+    c.beginPath();
+    if (vertical) { c.moveTo(cp - 3, p); c.lineTo(cp + th + 3, p); } else { c.moveTo(p, cp - 3); c.lineTo(p, cp + th + 3); }
+    c.strokeStyle = 'rgba(0,0,0,0.85)'; c.lineWidth = 4; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+    if (!vertical) { c.font = 'bold 9.5px Segoe UI, Arial, sans-serif'; c.textAlign = p > cssW - 30 ? 'right' : 'left'; c.fillStyle = '#fff'; c.fillText('Rx', p + (p > cssW - 30 ? -4 : 4), 13); }
+  }
+  legendGeom = { vertical, a0, a1, lo, hi, cp, th, s, cssW, cssH };
+  const tMin = String(lo), tMax = String(hi);
+  if (legMin.textContent !== tMin) legMin.textContent = tMin;
+  if (legMax.textContent !== tMax) legMax.textContent = tMax;
+  document.getElementById('legUnit').textContent = unit;
+  paintLegend();
+}
+function paintLegend() {
+  const gm = legendGeom; if (!gm) return;
+  const c = legendCanvas.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, legendCanvas.width, legendCanvas.height);
+  c.drawImage(legendBase, 0, 0);
+  if (legendCaretV === null) return;
+  c.setTransform(gm.s, 0, 0, gm.s, 0, 0);
+  const lim0 = Math.min(gm.a0, gm.a1) - 8, lim1 = Math.max(gm.a0, gm.a1) + 8;
+  let p = gm.a0 + (legendCaretV - gm.lo) / (gm.hi - gm.lo) * (gm.a1 - gm.a0);
+  p = Math.max(lim0, Math.min(lim1, p));
+  c.beginPath();
+  if (gm.vertical) { c.moveTo(gm.cp - 1, p); c.lineTo(gm.cp - 8, p - 5); c.lineTo(gm.cp - 8, p + 5); }
+  else { c.moveTo(p, gm.cp + 1); c.lineTo(p - 5, gm.cp - 6); c.lineTo(p + 5, gm.cp - 6); }
+  c.closePath(); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1; c.stroke();
+}
+function setLegendCaret(v) {
+  if (v !== null && legendCaretV !== null && Math.abs(v - legendCaretV) < 0.2) return;
+  if (v === legendCaretV) return;
+  legendCaretV = v; paintLegend();
 }
 
 // ===== Hit Testing =====
@@ -1584,13 +2304,27 @@ function edgeToCursor(edge) {
   return map[edge] || null;
 }
 
-// ===== Readout / Probe =====
-// The readout shows the signal at state.readoutPt: the mouse position on
-// desktop, the finger position while dragging, or the dropped probe on touch.
+// ===== Readout / Probes =====
+// The readout shows state.readoutPt: the mouse position while hovering, otherwise
+// the active pinned probe. While the scene is being dragged it stays on the probe,
+// so the effect of moving a building or the transmitter can be read off directly.
+// Positions and distances are given relative to the transmitter.
+const PATH_LABELS = { direct: 'direct', through: 'through building', reflected: 'reflected', diffracted: 'diffracted', rooftop: 'over rooftop' };
+const PATH_SHORT = { direct: 'direct', through: 'through', reflected: 'refl', diffracted: 'diffr', rooftop: 'roof' };
+function roundDb(v) { return Math.round(v) || 0; }           // never "-0"
+function signed(v) { const r = roundDb(v); return (r > 0 ? '+' : '') + r; }
+function marginClass(m) { return m < 0 ? 'bad' : m < 10 ? 'warn' : 'good'; }
+function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
+
 function setReadoutPoint(wx, wy) {
   if (!state.readoutPt) state.readoutPt = { x: wx, y: wy };
   else { state.readoutPt.x = wx; state.readoutPt.y = wy; }
   updateReadout();
+}
+function readoutToProbe() {
+  const p = state.probe;
+  if (p) setReadoutPoint(p.x, p.y);
+  else { state.readoutPt = null; updateReadout(); }
 }
 
 function signalAtPoint(wx, wy) {
@@ -1598,39 +2332,191 @@ function signalAtPoint(wx, wy) {
   return computeSignalAt(wx, wy, 2, state.scene, modelParams);
 }
 
+const rdEmpty = $('rdEmpty'), rdMain = $('rdMain'), rdWho = $('rdWho'), rdDist = $('rdDist'), rdMargin = $('rdMargin'),
+      rdEx = $('rdEx'), rdFs = $('rdFs'), rdDom = $('rdDom'), rdComp = $('rdComp');
+let lastReadout = null;       // breakdown shown in the readout (for tests and the legend caret)
 function updateReadout() {
   const p = state.readoutPt;
-  if (!p) return;
-  const sig = signalAtPoint(p.x, p.y);
-  const tx = p.x.toFixed(1), ty = p.y.toFixed(1), ts = sig > -200 ? sig.toFixed(1) : 'N/A';
-  if (rdX.textContent !== tx) rdX.textContent = tx;
-  if (rdY.textContent !== ty) rdY.textContent = ty;
-  if (rdSig.textContent !== ts) rdSig.textContent = ts;
+  if (!p) {
+    if (!rdMain.hidden) { rdMain.hidden = true; rdEmpty.hidden = false; }
+    setText(rdEmpty, coarseInput ? 'Tap map to probe signal' : 'Move over the map to read the signal, click to pin a probe');
+    lastReadout = null; setLegendCaret(null);
+    return;
+  }
+  if (rdMain.hidden) { rdMain.hidden = false; rdEmpty.hidden = true; }
+  const bd = signalBreakdownAt(p.x, p.y);
+  lastReadout = bd;
+  let who = '+';
+  for (let i = 0; i < state.probes.length; i++) if (state.probes[i].x === p.x && state.probes[i].y === p.y) { who = PROBE_LETTERS[i]; break; }
+  setText(rdWho, who);
+  setText(rdX, (p.x - state.antennaX).toFixed(1));
+  setText(rdY, (p.y - state.antennaY).toFixed(1));
+  setText(rdDist, fmtDist(bd.distance_m));
+  setText(rdSig, String(roundDb(bd.total_dBm)));
+  rdSig.dataset.exact = bd.total_dBm.toFixed(3);
+  const margin = bd.total_dBm - state.disp.sens;
+  setText(rdMargin, signed(margin));
+  const mc = 'val ' + marginClass(margin); if (rdMargin.className !== mc) rdMargin.className = mc;
+  setText(rdEx, String(roundDb(bd.excessLoss_dB)));
+  setText(rdFs, String(roundDb(bd.freeSpace_dBm)));
+  setText(rdDom, (PATH_LABELS[bd.dominant] || 'none') + (bd.indoors ? ', indoors' : ''));
+  let comp = '';
+  for (const k of COMPONENT_NAMES) if (bd.components[k] !== null && bd.components[k] > FLOOR_DBM) comp += (comp ? ', ' : '') + PATH_SHORT[k] + ' ' + roundDb(bd.components[k]);
+  setText(rdComp, comp ? ' (' + comp + ' dBm)' : '');
+  setLegendCaret(state.disp.mode === 'excess' ? bd.excessLoss_dB : bd.total_dBm);
 }
 
-function drawProbe() {
-  const p = state.probe;
-  if (!p) return;
-  const [sx, sy] = worldToScreen(p.x, p.y);
-  if (sx < -40 || sy < -40 || sx > viewW + 40 || sy > viewH + 40) return;
-  const sig = signalAtPoint(p.x, p.y);
-  const label = sig > -200 ? sig.toFixed(1) + ' dBm' : 'N/A';
-  ctx.save();
-  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.stroke();
-  ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff';
-  ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2);
-  ctx.moveTo(sx - 13, sy); ctx.lineTo(sx - 4, sy); ctx.moveTo(sx + 4, sy); ctx.lineTo(sx + 13, sy);
-  ctx.moveTo(sx, sy - 13); ctx.lineTo(sx, sy - 4); ctx.moveTo(sx, sy + 4); ctx.lineTo(sx, sy + 13);
-  ctx.stroke();
-  ctx.font = 'bold 12px Consolas, Menlo, monospace'; ctx.textAlign = 'center';
-  const tw = ctx.measureText(label).width + 12;
-  let lx = Math.max(tw / 2 + 4, Math.min(viewW - tw / 2 - 4, sx));
-  let ly = sy - 30; if (ly < 6) ly = sy + 18;
-  ctx.fillStyle = 'rgba(20,20,30,0.9)'; ctx.fillRect(lx - tw / 2, ly, tw, 18);
-  ctx.strokeStyle = '#8cf'; ctx.lineWidth = 1; ctx.strokeRect(lx - tw / 2 + 0.5, ly + 0.5, tw - 1, 17);
-  ctx.fillStyle = '#8cf'; ctx.fillText(label, lx, ly + 13);
-  ctx.restore();
+function drawProbes() {
+  const ro = overlayRect(readoutEl);
+  for (let i = 0; i < state.probes.length; i++) {
+    const p = state.probes[i], bd = probeBd[i];
+    const [sx, sy] = worldToScreen(p.x, p.y);
+    if (sx < 0 || sy < 0 || sx > viewW || sy > viewH || !bd) continue;      // off screen: see drawEdgeChips
+    const active = i === state.activeProbe;
+    const noLink = bd.total_dBm < state.disp.sens;
+    const label = PROBE_LETTERS[i] + ' ' + roundDb(bd.total_dBm) + ' dBm' + (noLink ? ' no link' : '');
+    ctx.save();
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+    ctx.moveTo(sx - 13, sy); ctx.lineTo(sx - 4, sy); ctx.moveTo(sx + 4, sy); ctx.lineTo(sx + 13, sy);
+    ctx.moveTo(sx, sy - 13); ctx.lineTo(sx, sy - 4); ctx.moveTo(sx, sy + 4); ctx.lineTo(sx, sy + 13);
+    ctx.stroke();
+    ctx.lineWidth = active ? 2 : 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.font = 'bold 12px Consolas, Menlo, monospace'; ctx.textAlign = 'center';
+    const tw = ctx.measureText(label).width + 12;
+    const lx = Math.max(tw / 2 + 4, Math.min(viewW - tw / 2 - 4, sx));
+    let ly = sy - 34;
+    const hitsReadout = ro && lx - tw / 2 < ro.x + ro.w + 4 && lx + tw / 2 > ro.x - 4 && ly < ro.y + ro.h + 4 && ly + 18 > ro.y - 4;
+    if (ly < 6 || hitsReadout) ly = sy + 18;
+    ctx.fillStyle = 'rgba(14,16,24,0.94)'; ctx.fillRect(lx - tw / 2, ly, tw, 18);
+    ctx.strokeStyle = noLink ? '#ff8a8a' : active ? '#8cf' : '#9aa4b4'; ctx.lineWidth = active ? 1.5 : 1;
+    ctx.strokeRect(lx - tw / 2 + 0.5, ly + 0.5, tw - 1, 17);
+    ctx.fillStyle = noLink ? '#ffb0b0' : active ? '#9fd8ff' : '#e8ecf4'; ctx.fillText(label, lx, ly + 13);
+    ctx.restore();
+  }
+}
+
+// Drop (or move) the active probe. The first drop creates probe A.
+function dropProbe(wx, wy) {
+  if (state.activeProbe < 0 || !state.probes[state.activeProbe]) { state.probes.push({ x: wx, y: wy }); state.activeProbe = state.probes.length - 1; }
+  else { state.probes[state.activeProbe].x = wx; state.probes[state.activeProbe].y = wy; }
+}
+function addProbe() {
+  if (state.probes.length >= MAX_PROBES) return;
+  const n = state.probes.length;
+  const [wx, wy] = screenToWorld(viewW * (0.35 + 0.15 * n), viewH * (0.35 + 0.1 * n));
+  state.probes.push({ x: wx, y: wy }); state.activeProbe = n;
+  probesChanged();
+}
+function removeProbe() {
+  if (state.activeProbe < 0) return;
+  state.probes.splice(state.activeProbe, 1);
+  state.activeProbe = state.probes.length ? Math.min(state.activeProbe, state.probes.length - 1) : -1;
+  if (state.probes.length < 2) state.disp.profile = false;
+  probesChanged();
+}
+function setActiveProbe(i) { if (i >= 0 && i < state.probes.length) { state.activeProbe = i; probesChanged(); } }
+function probesChanged() { readoutToProbe(); updateProbePanel(); computeProfile(); requestRender(); }
+// Index of the probe under a screen point, or -1
+function probeAt(sx, sy, r) {
+  let best = -1, bd = r;
+  for (let i = 0; i < state.probes.length; i++) {
+    const [px, py] = worldToScreen(state.probes[i].x, state.probes[i].y);
+    const d = Math.hypot(sx - px, sy - py);
+    if (d < bd || (d === bd && i === state.activeProbe)) { bd = d; best = i; }
+  }
+  return best;
+}
+
+// Probe table in the panel. Updated when a probe, the scene or a finished pass
+// changes, not on every frame.
+function updateProbePanel() {
+  const tb = $('probeTable'), det = $('probeDetail');
+  $('btnAddProbe').disabled = state.probes.length >= MAX_PROBES;
+  $('btnDelProbe').disabled = state.probes.length === 0;
+  $('btnProfile').disabled = state.probes.length < 2;
+  $('btnProfile').classList.toggle('active', !!state.disp.profile);
+  if (!state.probes.length) {
+    tb.innerHTML = '';
+    det.textContent = 'No probe yet. ' + (coarseInput ? 'Tap' : 'Click') + ' an empty spot on the map to drop probe A.';
+    return;
+  }
+  if (!state.scene) rebuildSceneCache();
+  let html = '<tr><th></th><th>From TX</th><th>dBm</th><th>Margin</th><th>Excess</th></tr>';
+  let active = null;
+  for (let i = 0; i < state.probes.length; i++) {
+    const p = state.probes[i], bd = signalBreakdownAt(p.x, p.y), m = bd.total_dBm - state.disp.sens;
+    if (i === state.activeProbe) active = bd;
+    html += '<tr data-i="' + i + '"' + (i === state.activeProbe ? ' class="active"' : '') + '><td>' + PROBE_LETTERS[i] + '</td><td>' + fmtDist(bd.distance_m) + ' m</td><td>' +
+      roundDb(bd.total_dBm) + '</td><td class="' + marginClass(m) + '">' + signed(m) + ' dB</td><td>' + roundDb(bd.excessLoss_dB) + ' dB</td></tr>';
+  }
+  tb.innerHTML = html;
+  if (active) {
+    let t = '<b>' + PROBE_LETTERS[state.activeProbe] + '</b>: strongest path is <b>' + (PATH_LABELS[active.dominant] || 'none') + '</b>' + (active.indoors ? ' (probe is indoors)' : '') + '. ';
+    const parts = [];
+    for (const k of COMPONENT_NAMES) parts.push(PATH_LABELS[k] + ' ' + (active.components[k] !== null && active.components[k] > FLOOR_DBM ? roundDb(active.components[k]) + ' dBm' : 'none'));
+    t += parts.join(', ') + '. Free space at this distance: ' + roundDb(active.freeSpace_dBm) + ' dBm.';
+    det.innerHTML = t;
+  } else det.textContent = '';
+}
+
+// ===== A to B profile =====
+// Signal along the straight line from probe A to probe B, evaluated with the
+// per-point model function when a probe is released, the scene settles or a
+// pass finishes (never per frame).
+let profile = null;
+const PROFILE_N = 121;
+function computeProfile() {
+  if (!state.disp.profile || state.probes.length < 2) { profile = null; drawProfile(); return; }
+  if (!state.scene) rebuildSceneCache();
+  const A = state.probes[0], B = state.probes[1], len = Math.hypot(B.x - A.x, B.y - A.y);
+  const v = new Float32Array(PROFILE_N), fs = new Float32Array(PROFILE_N);
+  for (let i = 0; i < PROFILE_N; i++) {
+    const t = i / (PROFILE_N - 1), x = A.x + (B.x - A.x) * t, y = A.y + (B.y - A.y) * t;
+    v[i] = computeSignalAt(x, y, 2, state.scene, modelParams);
+    fs[i] = freeSpace_dBm(modelParams, Math.hypot(x - state.antennaX, y - state.antennaY));
+  }
+  profile = { v, fs, len };
+  drawProfile();
+}
+function drawProfile() {
+  const show = !!profile;
+  if (profileBox.hidden === show) { profileBox.hidden = !show; mapWrap.classList.toggle('has-profile', show); ovRectsT = -1e9; }
+  if (!show) return;
+  profileBox.classList.remove('stale');
+  const phone = phoneLayout();
+  const cssW = phone ? Math.max(170, Math.min(340, viewW - 76)) : 340, cssH = phone ? 96 : 112;
+  const s = Math.max(1, dpr);
+  profileCanvas.width = Math.round(cssW * s); profileCanvas.height = Math.round(cssH * s);
+  profileCanvas.style.width = cssW + 'px'; profileCanvas.style.height = cssH + 'px';
+  const c = profileCanvas.getContext('2d');
+  c.setTransform(s, 0, 0, s, 0, 0);
+  const { v, fs, len } = profile, sens = state.disp.sens;
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < v.length; i++) { if (v[i] < mn) mn = v[i]; if (v[i] > mx) mx = v[i]; if (fs[i] > mx) mx = fs[i]; }
+  if (sens > mn - 40) mn = Math.min(mn, sens);
+  const y0 = Math.floor((mn - 2) / 10) * 10, y1 = Math.max(y0 + 20, Math.ceil((mx + 1) / 10) * 10);
+  const L = 32, R = 8, T = 16, B = 16, pw = cssW - L - R, ph = cssH - T - B;
+  const X = (i) => L + i / (v.length - 1) * pw, Y = (d) => T + (y1 - d) / (y1 - y0) * ph;
+  c.font = '10px Consolas, Menlo, monospace';
+  const step = (y1 - y0) > 60 ? 20 : 10;
+  for (let d = y0; d <= y1 + 1e-9; d += step) {
+    c.strokeStyle = 'rgba(255,255,255,0.14)'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, Math.round(Y(d)) + 0.5); c.lineTo(L + pw, Math.round(Y(d)) + 0.5); c.stroke();
+    c.fillStyle = '#e8ecf4'; c.textAlign = 'right'; c.fillText(String(d), L - 4, Y(d) + 3.5);
+  }
+  if (sens >= y0 && sens <= y1) {
+    c.fillStyle = 'rgba(255,90,90,0.16)'; c.fillRect(L, Y(sens), pw, T + ph - Y(sens));
+    c.setLineDash([5, 3]); c.strokeStyle = '#ff9a9a'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, Y(sens)); c.lineTo(L + pw, Y(sens)); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#ffb0b0'; c.textAlign = 'right'; c.fillText('Rx limit', L + pw - 2, Y(sens) - 3);
+  }
+  const line = (arr) => { c.beginPath(); for (let i = 0; i < arr.length; i++) { const yy = Math.max(T, Math.min(T + ph, Y(arr[i]))); if (i) c.lineTo(X(i), yy); else c.moveTo(X(i), yy); } c.stroke(); };
+  c.setLineDash([3, 3]); c.strokeStyle = '#c8ccd6'; c.lineWidth = 1; line(fs); c.setLineDash([]);
+  c.strokeStyle = '#8cf'; c.lineWidth = 2; c.lineJoin = 'round'; line(v);
+  c.fillStyle = '#e8ecf4'; c.textAlign = 'left'; c.font = '10.5px Segoe UI, Arial, sans-serif';
+  c.fillText(phone ? 'A to B, dBm (dashed: free space)' : 'Signal from A to B (dBm), dashed: free space', L - 26, 10.5);
+  c.font = 'bold 10.5px Consolas, Menlo, monospace';
+  c.fillText('A', L, cssH - 4); c.textAlign = 'right'; c.fillText('B', L + pw, cssH - 4);
+  c.font = '10px Consolas, Menlo, monospace'; c.textAlign = 'center'; c.fillText(fmtDist(len) + ' m', L + pw / 2, cssH - 4);
 }
 
 // ===== UI state that follows the simulation state =====
@@ -1717,13 +2603,15 @@ function beginGesture(id, sx, sy, isTouch) {
     }
   }
 
-  // Signal probe (touch): drag it around to read values
-  if (state.probe) {
-    const [psx, psy] = worldToScreen(state.probe.x, state.probe.y);
+  // Signal probes: press one to make it the active probe, drag it to read values
+  if (state.probes.length) {
+    const pi = probeAt(sx, sy, isTouch ? 24 : 12);
     const onSelected = state.selectedBuilding >= 0 && findBuildingAt(wx, wy) === state.selectedBuilding;
-    if (!onSelected && Math.hypot(sx - psx, sy - psy) < (isTouch ? 24 : 12)) {
+    if (pi >= 0 && !onSelected) {
       g.type = 'probe'; state.mode = 'probing';
-      g.offX = state.probe.x - wx; g.offY = state.probe.y - wy;
+      g.prevActive = state.activeProbe;
+      state.activeProbe = pi;
+      g.offX = state.probes[pi].x - wx; g.offY = state.probes[pi].y - wy;
       return;
     }
   }
@@ -1845,11 +2733,16 @@ function handleTap(g) {
       state.selectedBuilding = g.tapTarget;           // touch: tap selects
     } else {
       state.selectedBuilding = -1;                    // tap / click on empty space deselects
-      if (g.isTouch) {                                // touch: drop (or move) the signal probe
-        if (!state.probe) state.probe = { x: wx, y: wy };
-        else { state.probe.x = wx; state.probe.y = wy; }
-      }
+      dropProbe(wx, wy);                              // and drops (or moves) the active signal probe
+      readoutToProbe(); updateProbePanel();
     }
+    requestRender();
+  } else if (g.type === 'probe') {
+    // A tap on a probe that sits on a building selects the building (the probe
+    // must not make the building unreachable); otherwise it just activates the probe.
+    const hit = findBuildingAt(wx, wy);
+    if (hit >= 0) state.selectedBuilding = hit;
+    readoutToProbe(); updateProbePanel();
     requestRender();
   } else if (g.type === 'resize') {
     // A tap that only landed in the enlarged grab zone outside the building deselects
@@ -1859,10 +2752,8 @@ function handleTap(g) {
       const ox = Math.abs(lx) - b.w * state.zoom / 2, oy = Math.abs(ly) - b.h * state.zoom / 2;
       if (Math.max(ox, oy) > EDGE_GRAB_PX) {
         state.selectedBuilding = -1;
-        if (g.isTouch) {
-          if (!state.probe) state.probe = { x: wx, y: wy };
-          else { state.probe.x = wx; state.probe.y = wy; }
-        }
+        dropProbe(wx, wy);
+        readoutToProbe(); updateProbePanel();
         requestRender();
       }
     }
@@ -1878,6 +2769,7 @@ function finishGesture(g, cancelled) {
   if (changedScene) scheduleCompute('draft');
   // On touch there is no hover: fall back to the probe (if any) for the readout
   if (g.isTouch && state.probe) setReadoutPoint(state.probe.x, state.probe.y);
+  if (g.moved && state.probes.length) { updateProbePanel(); if (state.disp.profile) computeProfile(); }
   requestRender();
 }
 
@@ -1921,7 +2813,10 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (pointers.size > 2) return;
   beginGesture(e.pointerId, sx, sy, isTouch);
-  if (!isTouch || gesture.type !== 'pan') setReadoutPoint(...screenToWorld(sx, sy));
+  // Readout: stays on the pinned probe while the scene is dragged; otherwise the pointer position
+  const sceneDrag = gesture.type !== 'pan' && gesture.type !== 'probe';
+  if (state.probe && (gesture.type === 'probe' || isTouch || sceneDrag)) setReadoutPoint(state.probe.x, state.probe.y);
+  else if (!isTouch || gesture.type !== 'pan') setReadoutPoint(...screenToWorld(sx, sy));
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -1937,7 +2832,10 @@ canvas.addEventListener('pointermove', (e) => {
       if (Math.hypot(sx - g.startX, sy - g.startY) < g.slop) return;
       g.moved = true;
     }
-    if (g.type !== 'probe') setReadoutPoint(...screenToWorld(sx, sy));
+    if (g.type !== 'probe') {
+      if (state.probe && (g.isTouch || g.type !== 'pan')) setReadoutPoint(state.probe.x, state.probe.y);
+      else setReadoutPoint(...screenToWorld(sx, sy));
+    }
     applyGestureMove(g, sx, sy);
     return;
   }
@@ -1990,6 +2888,8 @@ function onPointerEnd(e) {
   }
 }
 canvas.addEventListener('pointerup', onPointerEnd);
+// Mouse leaves the map: the readout falls back to the pinned probe
+canvas.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && !gesture && !pinch) { readoutToProbe(); requestRender(); } });
 canvas.addEventListener('pointercancel', onPointerEnd);
 canvas.addEventListener('lostpointercapture', (e) => { if (pointers.has(e.pointerId)) onPointerEnd(e); });
 
@@ -2058,14 +2958,73 @@ heatOpacitySlider.addEventListener('input', () => {
   heatOpacityVal.textContent = Math.round(state.heatOpacity * 100) + '%';
   recolorizeHeatmap();
 });
-sigMinSlider.addEventListener('input', () => {
-  state.sigMin = parseInt(sigMinSlider.value); sigMinVal.textContent = state.sigMin;
-  drawLegend(); recolorizeHeatmap();
-});
-sigMaxSlider.addEventListener('input', () => {
-  state.sigMax = parseInt(sigMaxSlider.value); sigMaxVal.textContent = state.sigMax;
-  drawLegend(); recolorizeHeatmap();
-});
+
+// ----- colour range: one track, two thumbs, minimum always below maximum -----
+const RANGE_GAP = 10;
+const RANGE_LIMITS = { signal: [-140, 20], excess: [-20, 100] };
+function setDisplayRange(lo, hi, moved) {
+  const [mn, mx] = RANGE_LIMITS[state.disp.mode];
+  lo = Math.max(mn, Math.min(mx - RANGE_GAP, lo)); hi = Math.max(mn + RANGE_GAP, Math.min(mx, hi));
+  if (hi - lo < RANGE_GAP) { if (moved === 'max') hi = lo + RANGE_GAP; else lo = hi - RANGE_GAP; }
+  if (state.disp.mode === 'excess') { state.exMin = lo; state.exMax = hi; } else { state.sigMin = lo; state.sigMax = hi; }
+  syncRangeControls();
+  refreshDisplay();
+}
+function syncRangeControls() {
+  const [mn, mx] = RANGE_LIMITS[state.disp.mode], [lo, hi] = displayRange();
+  for (const sl of [sigMinSlider, sigMaxSlider]) { sl.min = mn; sl.max = mx; }
+  sigMinSlider.value = lo; sigMaxSlider.value = hi;
+  sigMinVal.textContent = lo; sigMaxVal.textContent = hi;
+  const fill = $('rangeFill'), span = mx - mn;
+  // the thumbs are 22 px wide (30 px on phones) and travel inside the track
+  const T = phoneLayout() ? 30 : 22;
+  fill.style.left = 'calc(' + T / 2 + 'px + ' + (lo - mn) / span + ' * (100% - ' + T + 'px))';
+  fill.style.width = 'calc(' + (hi - lo) / span + ' * (100% - ' + T + 'px))';
+  $('rangeLabel').textContent = state.disp.mode === 'excess' ? 'Range (dB)' : 'Range (dBm)';
+  // whichever thumb is at the far end must stay reachable when both meet there
+  sigMinSlider.style.zIndex = lo > mn + span / 2 ? 3 : 2; sigMaxSlider.style.zIndex = lo > mn + span / 2 ? 2 : 3;
+}
+sigMinSlider.addEventListener('input', () => setDisplayRange(parseInt(sigMinSlider.value), displayRange()[1], 'min'));
+sigMaxSlider.addEventListener('input', () => setDisplayRange(displayRange()[0], parseInt(sigMaxSlider.value), 'max'));
+
+// Auto range: 2nd to 98th percentile of what is on screen, rounded outwards to 5 dB.
+// Applied once per press so colours do not pump while panning.
+function autoRange() {
+  const V = getDisplayGrid();
+  if (!V) return;
+  const stride = Math.max(1, Math.floor(V.length / 20000)), a = [];
+  for (let i = 0; i < V.length; i += stride) if (V[i] > FLOOR_DBM + 0.5) a.push(V[i]);
+  if (a.length < 10) return;
+  a.sort((p, q) => p - q);
+  let lo = Math.floor(a[Math.floor(a.length * 0.02)] / 5) * 5, hi = Math.ceil(a[Math.min(a.length - 1, Math.floor(a.length * 0.98))] / 5) * 5;
+  if (hi - lo < 20) { const m = Math.round((lo + hi) / 10) * 5; lo = m - 10; hi = m + 10; }
+  setDisplayRange(lo, hi);
+}
+$('btnAutoRange').addEventListener('click', autoRange);
+
+$('dispMode').addEventListener('change', (e) => { state.disp.mode = e.target.value === 'excess' ? 'excess' : 'signal'; syncRangeControls(); refreshDisplay(); updateReadout(); });
+$('colorMap').addEventListener('change', (e) => { state.disp.cmap = CMAP_ENDS[e.target.value] ? e.target.value : 'viridis'; refreshDisplay(); });
+$('optBands').addEventListener('change', (e) => { state.disp.banded = e.target.checked; refreshDisplay(); });
+$('optContours').addEventListener('change', (e) => { state.disp.contours = e.target.checked; refreshDisplay(); });
+$('optCoverage').addEventListener('change', (e) => { state.disp.coverage = e.target.checked; refreshDisplay(); });
+
+// ----- receiver sensitivity -----
+function setSensitivity(v, fromPreset) {
+  v = Math.max(-140, Math.min(-60, Math.round(v)));
+  state.disp.sens = v;
+  $('rxSens').value = v; $('rxSensVal').textContent = v + ' dBm';
+  if (!fromPreset) { const pre = $('rxPreset'); pre.value = Array.from(pre.options).some((o) => o.value === String(v)) ? String(v) : 'custom'; }
+  refreshDisplay(); updateReadout(); updateProbePanel();
+}
+$('rxSens').addEventListener('input', (e) => setSensitivity(parseFloat(e.target.value), false));
+$('rxPreset').addEventListener('change', (e) => { if (e.target.value !== 'custom') setSensitivity(parseFloat(e.target.value), true); });
+
+// ----- probes -----
+$('btnAddProbe').addEventListener('click', addProbe);
+$('btnDelProbe').addEventListener('click', removeProbe);
+$('btnProfile').addEventListener('click', () => { state.disp.profile = !state.disp.profile && state.probes.length >= 2; updateProbePanel(); computeProfile(); requestRender(); });
+$('probeTable').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) setActiveProbe(parseInt(tr.dataset.i)); });
+
 btnAdd.addEventListener('click', () => setAddMode(!state.adding));
 btnDelete.addEventListener('click', deleteSelected);
 btnToggle.addEventListener('click', () => {
@@ -2074,6 +3033,21 @@ btnToggle.addEventListener('click', () => {
   btnToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
   resizeCanvas();
 });
+$('btnMinPanel').addEventListener('click', (e) => {
+  const min = controlPanel.classList.toggle('min');
+  e.currentTarget.textContent = min ? '+' : '\u2212';
+  e.currentTarget.setAttribute('aria-expanded', min ? 'false' : 'true');
+  ovRectsT = -1e9; requestRender();
+});
+// The legend switches between horizontal and vertical with the layout
+const onLayoutChange = () => { drawLegend(); if (profile) drawProfile(); ovRectsT = -1e9; requestRender(); };
+if (PHONE_MQ.addEventListener) PHONE_MQ.addEventListener('change', onLayoutChange); else if (PHONE_MQ.addListener) PHONE_MQ.addListener(onLayoutChange);
+
+// Model notes
+(function fillModelNote() {
+  const box = $('modelNote');
+  for (const para of MODEL_ASSUMPTIONS.split('\n')) { const p = document.createElement('p'); p.textContent = para; box.appendChild(p); }
+})();
 
 // ===== Initialize =====
 function init() {
@@ -2094,6 +3068,9 @@ function init() {
   state.readoutPt = null;
   rebuildSceneCache();
   syncParamControls();
+  rebuildColorTable();
+  syncRangeControls();
+  if (!phoneLayout() && window.innerHeight >= 760) document.querySelector('.sec-probes').open = true;
   resizeCanvas();
   // Fit the default scene on phone-sized screens (desktop keeps the original zoom of 5)
   if (Math.min(viewW, viewH) < 600) state.zoom = Math.max(1.5, Math.min(5, Math.min(viewW, viewH) / 190));
@@ -2101,6 +3078,7 @@ function init() {
   scheduleCompute('draft');
   requestRender();
   drawLegend();
+  updateProbePanel();
 }
 init();
 
@@ -2110,6 +3088,14 @@ window._simModel = {
   params, setParam, setParams, breakdownAt: signalBreakdownAt,
   compiled: () => modelParams, scene: () => state.scene,
   MODEL_ASSUMPTIONS, MATERIALS, ENTRY_CLASSES, DEFAULT_PARAMS, FLOOR_DBM,
+};
+// Display interface for tests and later agents
+window._simView = {
+  refreshDisplay, autoRange, setDisplayRange, setSensitivity, displayRange, getDisplayGrid, getLut,
+  marchLevels, addProbe, removeProbe, setActiveProbe, computeProfile,
+  profile: () => profile, lastReadout: () => lastReadout, legendGeom: () => legendGeom,
+  heatCanvas, overlayCanvas: ovCanvas, overlayValid: () => ovMode !== 'none', overlayMode: () => ovMode, overlayRects: () => ovRects,
+  valueColorCss, freeSpace_dBm, timing: dispTiming,
 };
 window._worldToScreen = worldToScreen;
 window._rotHandlePos = (i) => getRotationHandlePos(state.buildings[i]);
