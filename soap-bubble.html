@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soap bubble optics lab</title>
+<meta name="description" content="An interactive, real-time simulation of thin-film interference on a soap bubble. Adjust film thickness, drainage, turbulence, refractive index and the room's wall lighting, and orbit, pan and zoom into the iridescent swirls. A dark, instrument-style page with a ray-traced bubble, a control panel and a colour-versus-thickness scale. Also known as a soap film iridescence simulator or Newton's colours demo.">
+<style>
+/* One visual world, dark by choice: an optics bench. Layout: stage + instrument panel (side on wide, sheet on phone). */
+:root{
+  color-scheme:dark;
+  --bg:#0b0d10; --panel:#13161b; --line:#262b33; --ink:#e7eaee; --dim:#8d96a3; --accent:#7fd6c8;
+  --display:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--display);display:flex;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:relative;flex:1 1 auto;min-width:0;min-height:0;background:#000}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#gl.drag{cursor:grabbing}
+#hud{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 24px)}
+.chip{background:rgba(19,22,27,.82);border:1px solid var(--line);border-radius:8px;padding:7px 11px;min-height:36px;min-width:36px;cursor:pointer}
+.chip[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+#read{position:absolute;left:12px;bottom:10px;max-width:calc(100% - 24px);font:12px var(--mono);color:var(--ink);pointer-events:none;background:rgba(19,22,27,.82);border-radius:6px;padding:4px 8px}
+#stage{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+button{touch-action:manipulation}
+#err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--ink)}
+</style>
+<div id="stage">
+  <canvas id="gl" tabindex="0" role="application" aria-label="Ray-traced soap bubble. Drag or use arrow keys to orbit, Shift with arrows to pan, plus and minus to zoom, 0 to reset."></canvas>
+  <div id="hud">
+    <button class="chip" id="zout" aria-label="Zoom out">−</button>
+    <button class="chip" id="zin" aria-label="Zoom in">+</button>
+    <button class="chip" id="mode" aria-pressed="false">Pan</button>
+    <button class="chip" id="pause" aria-pressed="false">Pause</button>
+    <button class="chip" id="reset" aria-label="Reset view">⟲</button>
+  </div>
+  <div id="read">1.0× · drag orbits · pinch or scroll zooms</div>
+  <div id="err">The simulation could not start on this device. It needs WebGL 2.</div>
+</div>
+
+<style>
+#panel{flex:0 0 340px;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 24px;display:flex;flex-direction:column;gap:16px}
+#panel header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font:600 16px var(--display);margin:0;text-wrap:balance}
+#fold{display:none}
+h2{font:500 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 8px}
+.group{display:flex;flex-direction:column;gap:10px}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+.presets button{background:transparent;border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-height:40px;cursor:pointer}
+.presets button:disabled{opacity:.4;cursor:default}
+.presets button:hover{border-color:var(--accent)}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:baseline}
+.row label{color:var(--ink)}
+.row output{font:12px var(--mono);color:var(--accent);font-variant-numeric:tabular-nums}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--accent);margin:2px 0 0;height:36px}
+.row select{grid-column:1/-1;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
+.check{display:flex;gap:8px;align-items:center;min-height:40px}
+.check input{accent-color:var(--accent);width:16px;height:16px}
+#strip{width:100%;height:58px;display:block;border-radius:4px}
+.cap{font-size:12px;color:var(--dim);margin:0}
+details{border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--ink);padding:10px 0}
+details p{color:var(--dim);font-size:13px;margin:8px 0 0;max-width:65ch}
+@media (max-width:760px) and (orientation:portrait){
+  body{flex-direction:column}
+  #panel{flex:0 0 46%;border-left:0;border-top:1px solid var(--line);padding-right:44px}
+  #fold{display:block}
+  #panel.shut{flex-basis:auto;overflow:hidden}
+  #panel.shut>:not(header){display:none}
+}
+</style>
+<aside id="panel">
+  <header>
+    <h1>Soap bubble optics lab</h1>
+    <button class="chip" id="fold" aria-expanded="true">Hide controls</button>
+  </header>
+
+  <div class="group">
+    <h2>Looks</h2>
+    <div class="presets">
+      <button data-p="fresh">Fresh</button>
+      <button data-p="bands">Draining bands</button>
+      <button data-p="pop">About to pop</button>
+      <button data-p="pastel">Thick pastel</button>
+      <button data-p="marble">Marbled</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <h2>Colour by thickness, seen head-on</h2>
+    <canvas id="strip" width="616" height="116" aria-label="Reflected colour for film thickness 0 to 4000 nanometres, with the bubble's current range marked"></canvas>
+    <p class="cap" id="range">Bracket: thickness from the top of the bubble to the bottom.</p>
+  </div>
+
+  <div class="group">
+    <h2>Film</h2>
+    <div class="row"><label for="mean">Thickness at the equator</label><output id="o-mean"></output>
+      <input type="range" id="mean" min="20" max="1500" step="1"></div>
+    <div class="row"><label for="grav">Drainage (thin top, thick bottom)</label><output id="o-grav"></output>
+      <input type="range" id="grav" min="0" max="2.5" step="0.01"></div>
+    <div class="presets"><button id="kick">Stir the film</button><button id="reseed">New film</button></div>
+    <div class="row"><label for="turb">Air stirring</label><output id="o-turb"></output>
+      <input type="range" id="turb" min="0" max="1" step="0.01"></div>
+    <div class="row"><label for="scale">Swirl detail</label><output id="o-scale"></output>
+      <input type="range" id="scale" min="0.5" max="6" step="0.05"></div>
+    <div class="row"><label for="speed">Flow speed</label><output id="o-speed"></output>
+      <input type="range" id="speed" min="0" max="3" step="0.05"></div>
+    <div class="row"><label for="n">Refractive index (at 589 nm)</label><output id="o-n"></output>
+      <input type="range" id="n" min="1.30" max="1.50" step="0.001"></div>
+    <label class="check" for="drain"><input type="checkbox" id="drain"> Let the film thin over time</label>
+  </div>
+
+  <div class="group">
+    <h2>Light</h2>
+    <label class="check" for="wb"><input type="checkbox" id="wb"> White-balance to the light</label>
+    <div class="row"><label for="wall">Wall light relative to ceiling</label><output id="o-wall"></output>
+      <input type="range" id="wall" min="0" max="3" step="0.01"></div>
+    <div class="row"><label for="side">Wall balance (all equal to one wall only)</label><output id="o-side"></output>
+      <input type="range" id="side" min="0" max="1" step="0.01"></div>
+    <div class="row"><label for="ev">Exposure</label><output id="o-ev"></output>
+      <input type="range" id="ev" min="-3" max="4" step="0.05"></div>
+    <div class="row"><label for="zoom">Zoom</label><output id="o-zoom"></output>
+      <input type="range" id="zoom" min="0" max="4.585" step="0.005"></div>
+  </div>
+
+  <details>
+    <summary>What is physically modelled</summary>
+    <p>Each point of the film is an air–water–air layer. Reflectance comes from the Airy formula, which sums every internal bounce, with Fresnel coefficients at the true angle of incidence and the measured dispersion of water shifted to your chosen index. The light is unpolarized: its two polarizations are traced separately through all three film crossings and averaged at the end.</p>
+    <p>The spectrum is integrated from 380 to 780 nm under a 6500 K blackbody light, weighted by the CIE 1931 observer (Wyman's analytic fit), then converted to sRGB. Colours outside the sRGB gamut are desaturated to fit, and highlights brighter than the display are dimmed without changing hue.</p>
+    <p>The bubble is ray-traced: you see the front surface, the inverted reflection off the inside of the back surface, and the scene behind. Later bounces between the walls are left out.</p>
+    <p>The film is a two-dimensional incompressible fluid on the sphere, solved every frame on a cube-mapped grid. Thickness is carried by the flow. Thick patches are heavier and sink, thin patches rise, air drafts stir the film, and air drag slows it. Slow relaxation toward the drainage profile stands in for liquid draining inside the film. Surface-tension (Marangoni) forces and evaporation are not modelled. The grid limits how fine the swirls can be, so very high zoom looks soft.</p>
+    <p>The lights and walls are modelled and reflected but never drawn directly: the camera sees a plain dark backdrop. The room is a box with one ceiling fixture; walls and basin are matte surfaces lit by that fixture plus a constant bounce term. The wall sliders scale the walls against the ceiling and shift their light toward one wall while keeping the four-wall total the same. The surroundings are neutral grey, so the film supplies all the colour.</p>
+  </details>
+</aside>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const DEF={mean:620,grav:0.55,turb:0.1,scale:2.2,speed:1,n:1.333,drain:false,wb:true,ev:0,flow:1,wall:1,side:0,
+  zoom:1,panX:0,panY:0,yaw:0.35,pitch:0.12,panMode:false,paused:matchMedia("(prefers-reduced-motion:reduce)").matches,shut:false};
+const LIMIT={mean:[20,1500],grav:[0,2.5],turb:[0,1],scale:[0.5,6],speed:[0,3],n:[1.3,1.5],wall:[0,3],side:[0,1],ev:[-3,4],flow:[0,1],
+  zoom:[1,24],panX:[-1,1],panY:[-1,1],yaw:[-1e4,1e4],pitch:[-1.5,1.5]};
+const PRESETS={
+  fresh:{mean:620,grav:0.55,turb:0.7,scale:2.2,speed:1},
+  bands:{mean:380,grav:1.3,turb:0.16,scale:2,speed:0.5},
+  pop:{mean:110,grav:1.6,turb:0.3,scale:2.4,speed:0.6},
+  pastel:{mean:1300,grav:0.35,turb:0.5,scale:2,speed:0.8},
+  marble:{mean:450,grav:0.2,turb:1,scale:3.5,speed:1.2}};
+let state={...DEF},dirty=true;
+
+/* ---------- spectral model: two (thickness, cos θ) tables of reflected colour, one per polarization ---------- */
+const LW=1024,LH=128,DMAX=4000,TEMP=6500;
+const lutS=new Float32Array(LW*LH*4),lutP=new Float32Array(LW*LH*4);
+// water at 20 °C, Sellmeier fit of Daimon & Masumura (2007); wavelength in nm
+const nWater=l=>{const x=l*l*1e-6;return Math.sqrt(1+0.5684027565*x/(x-0.005101829712)+0.1726177391*x/(x-0.01821153936)+0.02086189578*x/(x-0.02620722293)+0.1130748688*x/(x-10.69792721));};
+const lobe=(l,m,s1,s2)=>{const t=(l-m)/(l<m?s1:s2);return Math.exp(-0.5*t*t);};
+const cmf=l=>[1.056*lobe(l,599.8,37.9,31.0)+0.362*lobe(l,442.0,16.0,26.7)-0.065*lobe(l,501.1,20.4,26.2),
+              0.821*lobe(l,568.8,46.9,40.5)+0.286*lobe(l,530.9,16.3,31.1),
+              1.217*lobe(l,437.0,11.8,36.0)+0.681*lobe(l,459.0,26.0,13.8)];
+const mul3=(A,B)=>A.map(r=>[0,1,2].map(j=>r[0]*B[0][j]+r[1]*B[1][j]+r[2]*B[2][j]));
+const SRGB=[[3.2406,-1.5372,-0.4986],[-0.9689,1.8758,0.0415],[0.0557,-0.2040,1.0570]];
+const SRGBI=[[0.4124,0.3576,0.1805],[0.2126,0.7152,0.0722],[0.0193,0.1192,0.9505]];
+const BFD=[[0.8951,0.2664,-0.1614],[-0.7502,1.7135,0.0367],[0.0389,-0.0685,1.0296]];
+const BFDI=[[0.9869929,-0.1470543,0.1599627],[0.4323053,0.5183603,0.0492912],[-0.0085287,0.0400428,0.9684867]];
+let lightM=[[1,0,0],[0,1,0],[0,0,1]];
+function buildLut(){
+  const K=81,wx=new Float64Array(K),wy=new Float64Array(K),wz=new Float64Array(K),nn=new Float64Array(K),lam=new Float64Array(K);
+  const off=state.n-nWater(589.3);let Xw=0,Yw=0,Zw=0;
+  for(let k=0;k<K;k++){const l=380+5*k,c=cmf(l),S=Math.pow(l/560,-5)/(Math.exp(1.4388e7/(l*TEMP))-1);
+    lam[k]=l;nn[k]=nWater(l)+off;wx[k]=S*c[0];wy[k]=S*c[1];wz[k]=S*c[2];Xw+=wx[k];Yw+=wy[k];Zw+=wz[k];}
+  for(let k=0;k<K;k++){wx[k]/=Yw;wy[k]/=Yw;wz[k]/=Yw;}
+  Xw/=Yw;Zw/=Yw;
+  // Bradford adaptation from the light's white to D65, so a white card renders white
+  const s=BFD.map(r=>r[0]*Xw+r[1]+r[2]*Zw),d=BFD.map(r=>r[0]*0.95047+r[1]+r[2]*1.08883);
+  const M=mul3(SRGB,mul3(BFDI,BFD.map((r,i)=>r.map(v=>v*d[i]/s[i]))));
+  // with white balance off, the shader undoes that adaptation exactly
+  if(state.wb)lightM=[[1,0,0],[0,1,0],[0,0,1]];
+  else{const U=mul3(mul3(SRGB,mul3(BFDI,BFD.map((r,i)=>r.map(v=>v*s[i]/d[i])))),SRGBI);
+    const mx=Math.max(...U.map(r=>r[0]+r[1]+r[2]));lightM=U.map(r=>r.map(v=>v/mx));}
+  const a=new Float64Array(K),b=new Float64Array(K),ph=new Float64Array(K);
+  const acc=[0,1,2,3,4,5].map(()=>new Float64Array(LW)),step=DMAX/(LW-1);
+  const put=(T,o,X,Y,Z)=>{
+    let r=M[0][0]*X+M[0][1]*Y+M[0][2]*Z,g=M[1][0]*X+M[1][1]*Y+M[1][2]*Z,bl=M[2][0]*X+M[2][1]*Y+M[2][2]*Z;
+    const mn=Math.min(r,g,bl);
+    if(mn<0){const L=0.2126*r+0.7152*g+0.0722*bl,t=L>mn?L/(L-mn):0;r=L+t*(r-L);g=L+t*(g-L);bl=L+t*(bl-L);}
+    T[o]=Math.max(r,0);T[o+1]=Math.max(g,0);T[o+2]=Math.max(bl,0);T[o+3]=1;};
+  for(let j=0;j<LH;j++){
+    const ci=j/(LH-1);
+    for(let k=0;k<K;k++){const n=nn[k],st=Math.sqrt(1-ci*ci)/n,ct=Math.sqrt(1-st*st);
+      const rs=(ci-n*ct)/(ci+n*ct),rp=(n*ci-ct)/(n*ci+ct);a[k]=rs*rs;b[k]=rp*rp;ph[k]=4*Math.PI*n*ct/lam[k];}
+    for(const A of acc)A.fill(0);
+    for(let k=0;k<K;k++){
+      const A=a[k],B=b[k],k2=2*Math.cos(ph[k]*step),x=wx[k],y=wy[k],z=wz[k];
+      let cm=k2/2,c=1;                       // cos(i·δ) by recurrence
+      for(let i=0;i<LW;i++){
+        const u=2*(1-c),ds=1+A*A-2*A*c,dp=1+B*B-2*B*c;
+        const Rs=ds<1e-9?(i?1:0):A*u/ds,Rp=dp<1e-9?(i?1:0):B*u/dp;
+        acc[0][i]+=Rs*x;acc[1][i]+=Rs*y;acc[2][i]+=Rs*z;acc[3][i]+=Rp*x;acc[4][i]+=Rp*y;acc[5][i]+=Rp*z;
+        const cn=k2*c-cm;cm=c;c=cn;
+      }
+    }
+    for(let i=0;i<LW;i++){const o=(j*LW+i)*4;put(lutS,o,acc[0][i],acc[1][i],acc[2][i]);put(lutP,o,acc[3][i],acc[4][i],acc[5][i]);}
+  }
+}
+
+/* ---------- colour-by-thickness strip ---------- */
+const enc=v=>{v=Math.min(1,Math.max(0,v));return 255*(v<=0.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-0.055);};
+function drawStrip(){
+  const c=$("strip"),x=c.getContext("2d"),W=c.width,H=c.height,bar=62,img=x.createImageData(W,bar);
+  let peak=0;const row=(LH-1)*LW*4,lut=lutS;
+  for(let i=0;i<LW;i++)peak=Math.max(peak,lut[row+i*4],lut[row+i*4+1],lut[row+i*4+2]);
+  for(let px=0;px<W;px++){const f=px/(W-1)*(LW-1),i0=Math.floor(f),i1=Math.min(LW-1,i0+1),t=f-i0;
+    for(let ch=0;ch<3;ch++){const v=enc((lut[row+i0*4+ch]*(1-t)+lut[row+i1*4+ch]*t)/peak);
+      for(let y=0;y<bar;y++)img.data[(y*W+px)*4+ch]=v;}
+    for(let y=0;y<bar;y++)img.data[(y*W+px)*4+3]=255;}
+  x.clearRect(0,0,W,H);x.putImageData(img,0,0);
+  x.font="500 20px "+getComputedStyle(document.body).getPropertyValue("--mono");x.fillStyle="#8d96a3";x.textBaseline="top";
+  for(let v=0;v<=DMAX;v+=1000){const px=v/DMAX*(W-1);x.fillRect(Math.min(W-2,px),bar,2,8);
+    x.textAlign=v===0?"left":v===DMAX?"right":"center";x.fillText(v===DMAX?v+" nm":v,px,bar+12);}
+  const top=state.mean*Math.exp(-state.grav),bot=state.mean*Math.exp(state.grav);
+  const x0=top/DMAX*(W-1),x1=Math.min(DMAX,bot)/DMAX*(W-1);
+  x.strokeStyle="#fff";x.lineWidth=3;x.strokeRect(x0+1.5,1.5,Math.max(3,x1-x0-3),bar-3);
+  $("range").textContent=`Bracket: about ${Math.round(top)} nm at the top of the bubble to ${Math.round(bot)} nm at the bottom.`+(bot>DMAX?` Beyond ${DMAX} nm the colours have washed out to near white, and the scale stops there.`:"");
+}
+
+/* ---------- shaders ---------- */
+const VS=`#version 300 es
+in vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`;
+const NOISE=`
+float h13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+vec3 h33(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.xxy+p.yxx)*p.zyx);}
+float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*f*(f*(f*6.-15.)+10.);const vec2 e=vec2(0.,1.);
+  return mix(mix(mix(h13(i),h13(i+e.yxx),f.x),mix(h13(i+e.xyx),h13(i+e.yyx),f.x),f.y),
+             mix(mix(h13(i+e.xxy),h13(i+e.yxy),f.x),mix(h13(i+e.xyy),h13(i+e.yyy),f.x),f.y),f.z)*2.-1.;}
+vec3 vn3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*f*(f*(f*6.-15.)+10.);const vec2 e=vec2(0.,1.);
+  return mix(mix(mix(h33(i),h33(i+e.yxx),f.x),mix(h33(i+e.xyx),h33(i+e.yyx),f.x),f.y),
+             mix(mix(h33(i+e.xxy),h33(i+e.yxy),f.x),mix(h33(i+e.xyy),h33(i+e.yyy),f.x),f.y),f.z)*2.-1.;}
+float fbm(vec3 p,float oct){float a=.5,s=0.;for(int i=0;i<10;i++){float w=clamp(oct-float(i),0.,1.);if(w<=0.)break;s+=a*w*vn(p);p=p*2.03+vec3(17.1,3.7,9.2);a*=.5;}return s*1.7;}
+// thickness relative to the equator: drainage profile stirred by a procedural flow
+uniform float uGrav,uTurb,uScale;
+float procTau(vec3 p,float t,float oct){
+  vec3 q=p*uScale;
+  q+=uTurb*1.3*vn3(q*.6+vec3(0.,t*.15,0.));
+  q+=uTurb*.6*vn3(q*1.7-vec3(t*.1,0.,t*.07)+7.3);
+  float n=fbm(q-vec3(0.,t*.05,0.),oct);
+  return exp(-uGrav*(p.y+uTurb*.9*n))*(1.+.35*uTurb*n);
+}`;
+const FS=`#version 300 es
+precision highp float;precision highp sampler2D;precision highp samplerCube;
+uniform vec2 uRes,uPan,uPolW;uniform vec3 uRo,uR,uU,uF;uniform mat3 uLightM;
+uniform float uT,uZoom,uMean,uExp,uOct,uWall,uSide;uniform int uFluid;uniform sampler2D uLutS,uLutP;uniform samplerCube uThick;
+out vec4 o;
+const float DMAX=${DMAX}.,LW=${LW}.,LH=${LH}.;
+${NOISE}
+float thick(vec3 p){return uMean*(uFluid==1?textureLod(uThick,p,0.).r:procTau(p,uT,uOct));}
+vec2 lutUV(float d,float c){return vec2((clamp(d/DMAX,0.,1.)*(LW-1.)+.5)/LW,(clamp(c,0.,1.)*(LH-1.)+.5)/LH);}
+// a room seen from a bubble sitting low in it: one ceiling fixture, matte walls and basin lit by it plus a bounce term
+// what the film reflects. The fixture and walls are never drawn directly.
+float env(vec3 d){
+  const vec3 lo=vec3(-2.2,-.7,-2.6),hi=vec3(2.2,2.,2.6),Lp=vec3(.3,1.95,-.2);
+  vec3 dd=mix(min(d,vec3(-1e-5)),max(d,vec3(1e-5)),step(0.,d));
+  vec3 t3=mix(lo,hi,step(0.,d))/dd;float t=min(t3.x,min(t3.y,t3.z));vec3 q=d*t,n;vec2 tile;
+  if(t==t3.y){
+    if(d.y>0.){float r=length(q.xz-Lp.xz);return 9.+110.*(1.-smoothstep(.28,.4,r))+10./(1.+6.*r*r);}
+    n=vec3(0.,1.,0.);tile=vec2(0.);
+  }else if(t==t3.x){n=vec3(-sign(d.x),0.,0.);tile=vec2(q.z,q.y);}
+  else{n=vec3(0.,0.,-sign(d.z));tile=vec2(q.x,q.y);}
+  vec3 L=Lp-q;float E=max(dot(n,normalize(L)),0.)/dot(L,L);
+  float l=1.8+26.*E;
+  vec2 g=abs(fract(tile*2.2)-.5);vec2 w=max(fwidth(tile*2.2),vec2(.02));
+  l*=1.-.16*max(smoothstep(.5-2.*w.x,.5-w.x,g.x),smoothstep(.5-2.*w.y,.5-w.y,g.y))*step(.5,abs(n.x)+abs(n.z));
+  if(n.z>.5&&abs(q.x-.9)<.5&&q.y<1.4)l*=.3;      // a doorway on one wall
+  if(n.y<.5)l*=uWall*(n.x>.5?1.+3.*uSide:1.-uSide); // shift wall light toward one wall, total unchanged
+  return l;
+}
+// the plain dark backdrop the camera sees, behind and through the bubble
+float backdrop(vec3 d){return .018+.03*smoothstep(-.7,1.,d.y);}
+vec3 chain(vec3 Rf,vec3 Rb,vec3 R3,float e1,float e2,float e0){return Rf*e1+(1.-Rf)*(Rb*(1.-R3)*e2+(1.-Rb)*e0);}
+void main(){
+  vec2 s=(gl_FragCoord.xy-.5*uRes)/min(uRes.x,uRes.y)*2.;
+  vec2 uv=uPan+s/uZoom;
+  vec3 rd=normalize(uF*3.1+uR*uv.x+uU*uv.y);
+  float b=dot(uRo,rd),c2=dot(uRo,uRo)-b*b,dm=sqrt(max(c2,0.));
+  float e0=backdrop(rd);
+  vec3 col=vec3(e0);
+  float a=clamp((1.-dm)/(fwidth(dm)*1.5+1e-6),0.,1.);
+  float hh=sqrt(max(1.-c2,0.));                  // cos of the incidence angle, same at all three film crossings
+  vec3 P1=uRo+rd*(-b-hh),P2=uRo+rd*(-b+hh);
+  vec3 r1=rd+2.*hh*P1;                            // mirror direction off the front
+  vec3 r2=rd-2.*hh*P2;                            // off the inside of the back
+  vec3 P3=P2+r2*2.*hh;
+  float e1=env(r1),e2=env(r2);
+  if(a>0.){
+    vec2 u1=lutUV(thick(P1),hh),u2=lutUV(thick(P2),hh),u3=lutUV(thick(P3),hh);
+    vec3 bub=uPolW.x*chain(textureLod(uLutS,u1,0.).rgb,textureLod(uLutS,u2,0.).rgb,textureLod(uLutS,u3,0.).rgb,e1,e2,e0)
+            +uPolW.y*chain(textureLod(uLutP,u1,0.).rgb,textureLod(uLutP,u2,0.).rgb,textureLod(uLutP,u3,0.).rgb,e1,e2,e0);
+    col=mix(col,bub,a);
+  }
+  col=max(uLightM*col*uExp,0.);
+  col/=max(1.,max(col.r,max(col.g,col.b)));       // dim over-range highlights without shifting hue
+  col=mix(col*12.92,1.055*pow(max(col,1e-6),vec3(1./2.4))-.055,step(.0031308,col));
+  col+=(h13(vec3(gl_FragCoord.xy,1.))-.5)/255.;
+  o=vec4(col,1.);
+}`;
+/* fluid solver passes: each renders the six faces of a cube map; neighbours are sampled by direction, so there are no seams or poles */
+const SIMH=`#version 300 es
+precision highp float;precision highp samplerCube;
+uniform int uFace;uniform float uN;out vec4 o;
+vec3 faceDir(){vec2 st=gl_FragCoord.xy/uN*2.-1.;float s=st.x,t=st.y;vec3 d;
+  if(uFace==0)d=vec3(1.,-t,-s);else if(uFace==1)d=vec3(-1.,-t,s);else if(uFace==2)d=vec3(s,1.,t);
+  else if(uFace==3)d=vec3(s,-1.,-t);else if(uFace==4)d=vec3(s,-t,1.);else d=vec3(-s,-t,-1.);return normalize(d);}
+void basis(vec3 p,out vec3 e1,out vec3 e2){vec3 a=abs(p.y)<.8?vec3(0.,1.,0.):vec3(1.,0.,0.);e1=normalize(cross(a,p));e2=cross(p,e1);}
+`;
+const FS_INIT=SIMH+NOISE+`uniform float uSeed;void main(){vec3 p=faceDir();o=vec4(max(procTau(p,uSeed,6.),.005));}`;
+// advect velocity along itself, then add buoyancy (thick film sinks, thin rises), air drafts and air drag
+const FS_VEL=SIMH+NOISE+`uniform samplerCube uV,uH;uniform float uDt,uG,uStir,uT,uDrag;
+float psi(vec3 x){return vn(x*uScale*.9+vec3(0.,uT*.25,0.))+.5*vn(x*uScale*2.1-vec3(uT*.2,0.,3.));}
+void main(){vec3 p=faceDir();vec3 v0=textureLod(uV,p,0.).xyz;
+  vec3 v=textureLod(uV,normalize(p-v0*uDt),0.).xyz;v-=p*dot(v,p);
+  float tau=textureLod(uH,p,0.).r;
+  v+=uDt*uG*clamp(tau*exp(uGrav*p.y)-1.,-2.,2.)*(p*p.y-vec3(0.,1.,0.));
+  vec3 e1,e2;basis(p,e1,e2);const float e=.02;
+  vec3 g=(e1*(psi(p+e*e1)-psi(p-e*e1))+e2*(psi(p+e*e2)-psi(p-e*e2)))/(2.*e);
+  v+=uDt*uStir*cross(p,g);
+  v*=exp(-uDrag*uDt);
+  float sp=length(v);if(sp>3.)v*=3./sp;
+  o=vec4(v,1.);}`;
+const FS_DIV=SIMH+`uniform samplerCube uV;
+void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
+  vec3 vE=textureLod(uV,normalize(p+h*e1),0.).xyz,vW=textureLod(uV,normalize(p-h*e1),0.).xyz,vN=textureLod(uV,normalize(p+h*e2),0.).xyz,vS=textureLod(uV,normalize(p-h*e2),0.).xyz;
+  o=vec4((dot(vE-vW,e1)+dot(vN-vS,e2))/(2.*h));}`;
+const FS_JAC=SIMH+`uniform samplerCube uP,uD;
+void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
+  float s=textureLod(uP,normalize(p+h*e1),0.).r+textureLod(uP,normalize(p-h*e1),0.).r+textureLod(uP,normalize(p+h*e2),0.).r+textureLod(uP,normalize(p-h*e2),0.).r;
+  o=vec4((s-h*h*textureLod(uD,p,0.).r)*.25);}`;
+const FS_GRAD=SIMH+`uniform samplerCube uV,uP;
+void main(){vec3 p=faceDir(),e1,e2;basis(p,e1,e2);float h=2./uN;
+  float pE=textureLod(uP,normalize(p+h*e1),0.).r,pW=textureLod(uP,normalize(p-h*e1),0.).r,pN=textureLod(uP,normalize(p+h*e2),0.).r,pS=textureLod(uP,normalize(p-h*e2),0.).r;
+  vec3 v=textureLod(uV,p,0.).xyz-(e1*(pE-pW)+e2*(pN-pS))/(2.*h);v-=p*dot(v,p);o=vec4(v,1.);}`;
+// carry thickness with the flow; relax slowly toward the drainage profile
+const FS_ADV=SIMH+`uniform samplerCube uV,uH;uniform float uDt,uDg,uRelax,uGrav;
+void main(){vec3 p=faceDir();vec3 v=textureLod(uV,p,0.).xyz;
+  float tau=textureLod(uH,normalize(p-v*uDt),0.).r*exp(-uDg*p.y);
+  tau+=uDt*uRelax*(exp(-uGrav*p.y)-tau);o=vec4(max(tau,.005));}`;
+
+/* ---------- WebGL ---------- */
+const cv=$("gl"),gl=cv.getContext("webgl2",{antialias:false,alpha:false,powerPreference:"high-performance"});
+let ok=!!gl,main=null,texS,texP,dummy,sim=null,raf=0;
+function program(fs){
+  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);
+    if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;};
+  const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.bindAttribLocation(p,0,"p");gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const c={};return{p,u:new Proxy(c,{get:(t,n)=>n in t?t[n]:(t[n]=gl.getUniformLocation(p,n))})};
+}
+function lutTex(unit){const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);
+  for(const[k,v]of[[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);return t;}
+function cube(N,ifmt,fmt,type){const t=gl.createTexture();gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_CUBE_MAP,t);
+  for(let f=0;f<6;f++)gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X+f,0,ifmt,N,N,0,fmt,type,null);
+  for(const[k,v]of[[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_CUBE_MAP,k,v);
+  return{t,N};}
+function initGL(){
+  main=program(FS);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  texS=lutTex(0);texP=lutTex(1);dummy=cube(1,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);
+  sim=null;try{initSim();}catch(e){sim=null;}
+  state.flow=sim?1:0;   // a device that cannot run the solver gets a static procedural film instead
+}
+function initSim(){
+  if(!gl.getExtension("EXT_color_buffer_float")&&!gl.getExtension("EXT_color_buffer_half_float"))return;
+  const fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  const can=(ifmt,fmt)=>{const c=cube(4,ifmt,fmt,gl.HALF_FLOAT);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X,c.t,0);
+    const r=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;gl.deleteTexture(c.t);return r;};
+  const one=can(gl.R16F,gl.RED);
+  if(!one&&!can(gl.RGBA16F,gl.RGBA)){gl.bindFramebuffer(gl.FRAMEBUFFER,null);return;}
+  const coarse=matchMedia("(pointer:coarse)").matches,NV=coarse?128:256,NH=coarse||!one?512:1024;
+  const sc=N=>one?cube(N,gl.R16F,gl.RED,gl.HALF_FLOAT):cube(N,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT),vc=()=>cube(NV,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT);
+  sim={fbo,V:[vc(),vc()],P:[sc(NV),sc(NV)],D:sc(NV),H:[sc(NH),sc(NH)],g:state.grav,kick:0,
+    pInit:program(FS_INIT),pVel:program(FS_VEL),pDiv:program(FS_DIV),pJac:program(FS_JAC),pGrad:program(FS_GRAD),pAdv:program(FS_ADV)};
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  seedFilm();
+}
+const bindCube=(unit,c)=>{gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_CUBE_MAP,c.t);};
+function pass(P,target,set){
+  gl.useProgram(P.p);set(P.u);gl.uniform1f(P.u.uN,target.N);gl.viewport(0,0,target.N,target.N);
+  for(let f=0;f<6;f++){gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+f,target.t,0);gl.uniform1i(P.u.uFace,f);gl.drawArrays(gl.TRIANGLES,0,3);}
+}
+function seedFilm(){
+  if(!sim)return;const S=sim;gl.bindFramebuffer(gl.FRAMEBUFFER,S.fbo);gl.clearColor(0,0,0,0);
+  for(const c of[S.V[0],S.V[1],S.P[0],S.P[1]])for(let f=0;f<6;f++){gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+f,c.t,0);gl.viewport(0,0,c.N,c.N);gl.clear(gl.COLOR_BUFFER_BIT);}
+  pass(S.pInit,S.H[0],u=>{gl.uniform1f(u.uSeed,Math.random()*40);gl.uniform1f(u.uGrav,state.grav);gl.uniform1f(u.uTurb,state.turb);gl.uniform1f(u.uScale,state.scale);});
+  S.g=state.grav;gl.bindFramebuffer(gl.FRAMEBUFFER,null);dirty=true;
+}
+function stepSim(dt,t){
+  const S=sim;gl.bindFramebuffer(gl.FRAMEBUFFER,S.fbo);
+  if(dt>0){
+    bindCube(3,S.V[0]);bindCube(4,S.H[0]);
+    pass(S.pVel,S.V[1],u=>{gl.uniform1i(u.uV,3);gl.uniform1i(u.uH,4);gl.uniform1f(u.uDt,dt);gl.uniform1f(u.uG,1.4);gl.uniform1f(u.uGrav,state.grav);
+      gl.uniform1f(u.uStir,0.4*state.turb+4*S.kick);gl.uniform1f(u.uScale,state.scale);gl.uniform1f(u.uT,t);gl.uniform1f(u.uDrag,0.35);});
+    S.V.reverse();
+    bindCube(3,S.V[0]);pass(S.pDiv,S.D,u=>{gl.uniform1i(u.uV,3);});
+    bindCube(4,S.D);
+    for(let i=0;i<20;i++){bindCube(3,S.P[0]);pass(S.pJac,S.P[1],u=>{gl.uniform1i(u.uP,3);gl.uniform1i(u.uD,4);});S.P.reverse();}
+    bindCube(3,S.V[0]);bindCube(4,S.P[0]);pass(S.pGrad,S.V[1],u=>{gl.uniform1i(u.uV,3);gl.uniform1i(u.uP,4);});S.V.reverse();
+    S.kick*=Math.exp(-dt*2.5);
+  }
+  bindCube(3,S.V[0]);bindCube(4,S.H[0]);
+  pass(S.pAdv,S.H[1],u=>{gl.uniform1i(u.uV,3);gl.uniform1i(u.uH,4);gl.uniform1f(u.uDt,dt);gl.uniform1f(u.uDg,state.grav-S.g);gl.uniform1f(u.uRelax,0.02);gl.uniform1f(u.uGrav,state.grav);});
+  S.H.reverse();S.g=state.grav;gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+function pushLut(){if(!ok||gl.isContextLost())return;
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texS);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,LW,LH,0,gl.RGBA,gl.FLOAT,lutS);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,texP);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,LW,LH,0,gl.RGBA,gl.FLOAT,lutP);}
+function uploadLut(){buildLut();pushLut();drawStrip();dirty=true;}
+let lutTimer=0;const lutSoon=()=>{clearTimeout(lutTimer);lutTimer=setTimeout(uploadLut,50);};
+cv.addEventListener("webglcontextlost",e=>{e.preventDefault();cancelAnimationFrame(raf);raf=0;});
+cv.addEventListener("webglcontextrestored",()=>{try{initGL();pushLut();sync();dirty=true;raf=requestAnimationFrame(frame);}catch(e){}});
+
+/* ---------- controls ---------- */
+const FMT={mean:v=>Math.round(v)+" nm",grav:v=>(+v).toFixed(2),turb:v=>Math.round(v*100)+"%",scale:v=>(+v).toFixed(2)+"×",
+  speed:v=>(+v).toFixed(2)+"×",n:v=>(+v).toFixed(3),ev:v=>(v>0?"+":"")+(+v).toFixed(2)+" EV",wall:v=>(+v).toFixed(2)+"×",side:v=>Math.round(v*100)+"%",zoom:()=>state.zoom.toFixed(state.zoom<10?1:0)+"×"};
+const SPECTRAL=new Set(["n"]),STRIP=new Set(["mean","grav"]);
+function sync(){
+  for(const id of["mean","grav","turb","scale","speed","n","ev","wall","side"]){$(id).value=state[id];$("o-"+id).textContent=FMT[id](state[id]);}
+  $("zoom").value=Math.log2(state.zoom);$("o-zoom").textContent=FMT.zoom();
+  $("drain").checked=state.drain;$("wb").checked=state.wb;
+  $("kick").disabled=!state.flow;
+  $("mode").setAttribute("aria-pressed",state.panMode);$("pause").setAttribute("aria-pressed",state.paused);
+  $("panel").classList.toggle("shut",state.shut);$("fold").textContent=state.shut?"Show controls":"Hide controls";$("fold").setAttribute("aria-expanded",!state.shut);
+  $("read").textContent=`${FMT.zoom()} · ${state.panMode&&canPan()?"drag pans":state.panMode?"zoom in to pan":"drag orbits"} · pinch or scroll zooms${state.paused?" · paused":""}`;
+  dirty=true;
+}
+for(const id of["mean","grav","turb","scale","speed","n","ev","wall","side"])$(id).addEventListener("input",e=>{
+  state[id]=+e.target.value;sync();if(SPECTRAL.has(id))lutSoon();else if(STRIP.has(id))drawStrip();});
+$("zoom").addEventListener("input",e=>{setZoom(Math.pow(2,+e.target.value),0,0);});
+$("drain").addEventListener("change",e=>{state.drain=e.target.checked;});
+$("wb").addEventListener("change",e=>{state.wb=e.target.checked;lutSoon();});
+$("kick").addEventListener("click",()=>{if(sim){sim.kick=1;if(state.paused){state.paused=false;sync();}}});
+$("reseed").addEventListener("click",()=>{simT=Math.random()*500;seedFilm();dirty=true;});
+document.querySelectorAll(".presets button[data-p]").forEach(b=>b.addEventListener("click",()=>{Object.assign(state,PRESETS[b.dataset.p]);seedFilm();sync();drawStrip();}));
+$("mode").addEventListener("click",()=>{state.panMode=!state.panMode;sync();});
+$("pause").addEventListener("click",()=>{state.paused=!state.paused;sync();});
+$("fold").addEventListener("click",()=>{state.shut=!state.shut;sync();});
+$("reset").addEventListener("click",()=>{Object.assign(state,{zoom:1,panX:0,panY:0,yaw:DEF.yaw,pitch:DEF.pitch});sync();});
+$("zin").addEventListener("click",()=>setZoom(state.zoom*1.6,0,0));
+$("zout").addEventListener("click",()=>setZoom(state.zoom/1.6,0,0));
+
+/* ---------- view: orbit, pan, zoom about a point ---------- */
+function setZoom(z,sx,sy){
+  z=Math.min(24,Math.max(1,z));
+  state.panX+=sx/state.zoom-sx/z;state.panY+=sy/state.zoom-sy/z;state.zoom=z;clampPan();sync();
+}
+function clampPan(){if(state.zoom<=1.001){state.panX=0;state.panY=0;return;}
+  const l=Math.hypot(state.panX,state.panY),m=Math.max(0,0.8-0.5/state.zoom);if(l>m){state.panX*=m/l;state.panY*=m/l;}}
+const canPan=()=>state.zoom>1.001;
+const toS=(e)=>{const r=cv.getBoundingClientRect(),k=2/Math.min(r.width,r.height);return[(e.clientX-r.left-r.width/2)*k,-(e.clientY-r.top-r.height/2)*k];};
+const pts=new Map();let multi=false,tap=null,lastTap=null;
+cv.addEventListener("pointerdown",e=>{try{cv.setPointerCapture(e.pointerId);}catch(_){}
+  const s=toS(e);pts.set(e.pointerId,{s,pan:e.button===2||e.shiftKey});cv.classList.add("drag");
+  if(pts.size>1){multi=true;tap=null;}else tap={x:e.clientX,y:e.clientY,t:performance.now()};});
+cv.addEventListener("pointermove",e=>{
+  const p=pts.get(e.pointerId);if(!p)return;const s=toS(e);dirty=true;
+  if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>10)tap=null;
+  if(pts.size===1&&!multi&&!tap){const dx=s[0]-p.s[0],dy=s[1]-p.s[1];
+    if((state.panMode||p.pan)&&canPan()){state.panX-=dx/state.zoom;state.panY-=dy/state.zoom;clampPan();}
+    else{state.yaw-=dx*0.9/state.zoom;state.pitch=Math.max(-1.5,Math.min(1.5,state.pitch-dy*0.9/state.zoom));}
+  }else if(pts.size===2){
+    const o=[...pts.entries()].find(([id])=>id!==e.pointerId)[1];
+    const d0=Math.hypot(p.s[0]-o.s[0],p.s[1]-o.s[1]),d1=Math.hypot(s[0]-o.s[0],s[1]-o.s[1]);
+    const m0=[(p.s[0]+o.s[0])/2,(p.s[1]+o.s[1])/2],m1=[(s[0]+o.s[0])/2,(s[1]+o.s[1])/2];
+    state.panX-=(m1[0]-m0[0])/state.zoom;state.panY-=(m1[1]-m0[1])/state.zoom;
+    if(d0>0.02)setZoom(state.zoom*d1/d0,m1[0],m1[1]);else clampPan();
+  }
+  p.s=s;
+});
+const up=e=>{if(!pts.delete(e.pointerId))return;
+  if(!pts.size){cv.classList.remove("drag");multi=false;
+    const now=performance.now();
+    if(tap&&e.type==="pointerup"&&now-tap.t<250){
+      if(lastTap&&now-lastTap.t<350&&Math.hypot(tap.x-lastTap.x,tap.y-lastTap.y)<30){Object.assign(state,{zoom:1,panX:0,panY:0});sync();lastTap=null;}
+      else lastTap={x:tap.x,y:tap.y,t:now};}
+    tap=null;}};
+cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",up);
+cv.addEventListener("keydown",e=>{const k=e.key,st=0.08/state.zoom;let hit=true;
+  const mv=(dx,dy)=>{if(e.shiftKey&&canPan()){state.panX+=dx*st*2;state.panY+=dy*st*2;clampPan();}else{state.yaw+=dx*st*1.5;state.pitch=Math.max(-1.5,Math.min(1.5,state.pitch+dy*st*1.5));}};
+  if(k==="ArrowLeft")mv(-1,0);else if(k==="ArrowRight")mv(1,0);else if(k==="ArrowUp")mv(0,1);else if(k==="ArrowDown")mv(0,-1);
+  else if(k==="+"||k==="=")setZoom(state.zoom*1.3,0,0);else if(k==="-"||k==="_")setZoom(state.zoom/1.3,0,0);
+  else if(k==="0"){Object.assign(state,{zoom:1,panX:0,panY:0});sync();}else hit=false;
+  if(hit){e.preventDefault();dirty=true;}});
+// a swipe that scrolls the control sheet must not also change the slider it started on
+{const panel=$("panel");let g=null;
+ panel.addEventListener("pointerdown",e=>{const t=e.target;g=t&&t.type==="range"&&e.pointerType==="touch"?{t,v:t.value,top:panel.scrollTop}:null;},true);
+ panel.addEventListener("scroll",()=>{if(g&&Math.abs(panel.scrollTop-g.top)>6&&g.t.value!==g.v){g.t.value=g.v;g.t.dispatchEvent(new Event("input",{bubbles:true}));}});
+ for(const n of["pointerup","pointercancel"])addEventListener(n,()=>{setTimeout(()=>{g=null;},250);},true);}
+cv.addEventListener("contextmenu",e=>e.preventDefault());
+cv.addEventListener("wheel",e=>{e.preventDefault();const s=toS(e);setZoom(state.zoom*Math.exp(-e.deltaY*0.0015),s[0],s[1]);},{passive:false});
+
+/* ---------- frame loop with adaptive resolution ---------- */
+let simT=Math.random()*500,last=0,resScale=1,acc=0,frames=0,ceil=1,good=0;
+function frame(now){
+  raf=requestAnimationFrame(frame);
+  if(gl.isContextLost())return;
+  const dt=Math.min(0.1,(now-last)/1000||0);last=now;
+  const fluid=state.flow===1&&!!sim;
+  if(!state.paused){
+    const sdt=Math.min(dt,1/30)*state.speed;simT+=sdt;dirty=true;
+    if(state.drain&&state.mean<=40){state.drain=false;$("drain").checked=false;}
+    if(state.drain){state.mean=Math.max(40,state.mean*Math.exp(-sdt*0.03));state.grav=Math.min(2.5,state.grav+sdt*0.006);
+      if(frames%10===0){$("mean").value=state.mean;$("o-mean").textContent=FMT.mean(state.mean);$("grav").value=state.grav;$("o-grav").textContent=FMT.grav(state.grav);drawStrip();}}
+    if(fluid&&sdt>0)stepSim(sdt,simT);
+  }else if(fluid&&state.grav!==sim.g){stepSim(0,simT);dirty=true;}
+  const dpr=Math.min(devicePixelRatio||1,2)*resScale,w=Math.max(2,Math.round(cv.clientWidth*dpr)),h=Math.max(2,Math.round(cv.clientHeight*dpr));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;dirty=true;}
+  if(!dirty)return;
+  dirty=false;acc+=dt;frames++;
+  if(frames%30===0){const avg=acc/30;acc=0;
+    if(avg>0.021){ceil=Math.max(0.45,resScale*0.95);resScale=Math.max(0.45,resScale*0.85);good=0;}
+    else if(avg<0.018&&resScale<ceil)resScale=Math.min(ceil,resScale*1.1);
+    if(++good>20){ceil=1;good=0;}}
+  const u=main.u;gl.useProgram(main.p);gl.viewport(0,0,w,h);
+  bindCube(2,fluid?sim.H[0]:dummy);
+  gl.uniform1i(u.uLutS,0);gl.uniform1i(u.uLutP,1);gl.uniform1i(u.uThick,2);gl.uniform1i(u.uFluid,fluid?1:0);
+  const cy=Math.cos(state.yaw),sy=Math.sin(state.yaw),cp=Math.cos(state.pitch),sp=Math.sin(state.pitch),D=4;
+  gl.uniform2f(u.uRes,w,h);gl.uniform2f(u.uPan,state.panX,state.panY);
+  gl.uniform2f(u.uPolW,0.5,0.5);
+  gl.uniform3f(u.uRo,D*cp*sy,D*sp,D*cp*cy);gl.uniform3f(u.uF,-cp*sy,-sp,-cp*cy);gl.uniform3f(u.uR,cy,0,-sy);gl.uniform3f(u.uU,-sy*sp,cp,-cy*sp);
+  const L=lightM;gl.uniformMatrix3fv(u.uLightM,false,[L[0][0],L[1][0],L[2][0],L[0][1],L[1][1],L[2][1],L[0][2],L[1][2],L[2][2]]);
+  gl.uniform1f(u.uT,simT);gl.uniform1f(u.uZoom,state.zoom);gl.uniform1f(u.uMean,state.mean);gl.uniform1f(u.uGrav,state.grav);
+  gl.uniform1f(u.uTurb,state.turb);gl.uniform1f(u.uScale,state.scale);gl.uniform1f(u.uExp,Math.pow(2,state.ev));gl.uniform1f(u.uWall,state.wall);gl.uniform1f(u.uSide,state.side);
+  gl.uniform1f(u.uOct,Math.min(10,5+Math.log2(state.zoom)*0.8));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+let started=false;
+function start(saved){
+  if(saved&&typeof saved==="object")for(const k in DEF)if(typeof saved[k]===typeof DEF[k]){
+    const L=LIMIT[k];state[k]=L?Math.min(L[1],Math.max(L[0],Number.isFinite(saved[k])?saved[k]:DEF[k])):saved[k];}
+  
+  clampPan();
+  if(started){sync();uploadLut();return;}
+  started=true;
+  window.claude?.hot?.snapshot?.(()=>state);
+  try{if(!ok)throw new Error("no webgl2");initGL();}catch(err){ok=false;$("err").style.display="flex";$("err").textContent+=" ("+err.message+")";}
+  sync();uploadLut();
+  document.fonts?.ready?.then(drawStrip);
+  addEventListener("resize",()=>{dirty=true;});
+  if(ok)raf=requestAnimationFrame(frame);
+}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
