@@ -443,7 +443,7 @@ html.mouse-ui .help-mouse { display: block; }
       <span class="v hi" id="sigMaxVal">-20</span>
     </div>
     <div class="two-col">
-      <label class="check-row"><input type="checkbox" id="optContours" checked> Contours</label>
+      <label class="check-row"><input type="checkbox" id="optContours"> Contours</label>
       <label class="check-row"><input type="checkbox" id="optBands"> Bands</label>
       <button type="button" class="mbtn" id="btnAutoRange" title="Fit the colour range to what is on screen" aria-label="Auto range">Auto</button>
     </div>
@@ -664,7 +664,7 @@ const state = {
   sigMin: -90, sigMax: -20,         // colour range in signal mode (dBm)
   exMin: -10, exMax: 60,            // colour range in excess-loss mode (dB)
   // Display options (see the Display section)
-  disp: { mode: 'signal', cmap: 'viridis', banded: false, contours: true, coverage: true, sens: -120, profile: false },
+  disp: { mode: 'signal', cmap: 'viridis', banded: false, contours: false, coverage: true, sens: -120, profile: false },
   heatmapDirty: true, heatmapQuality: 'draft',
   heatmapImage: null, heatmapWorldBounds: null,
   scene: null, params: null,
