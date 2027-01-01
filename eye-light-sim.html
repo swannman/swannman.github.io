@@ -2129,7 +2129,7 @@
       dim: { presetId: 'dim', values: { pupilMode: 'street' } },
       day: { presetId: 'daytime', values: { pupilMode: 'day' } },
     },
-    DEFAULT_PRESET_ID: 'daytime',   // the preset the app starts from and resets to (defaults() itself is the 'typical' eye)
+    DEFAULT_PRESET_ID: 'typical',   // the preset the app starts from and resets to: the plain eye for the default scene's light (night)
     // helpers
     pupilFromLuminance, accommodationAmplitude, lcaDiopters, mediaDensity, cieGlare,
     /** Ensemble-mean PSF (sr^-1, 555 nm) of the explicit pupil-plane scatterers at thetaDeg (calibration aid). */
@@ -2978,7 +2978,7 @@
 
   NS.Light = {
     SPECTRA, SCENES, ILLUMINANCE_EXAMPLES, BACKGROUND_EXAMPLES,
-    DEFAULTS: { sceneId: 'point', spectrumId: 'led-red' },   // what the app shows on first load and after Reset
+    DEFAULTS: { sceneId: 'high-beams-led', spectrumId: 'led-headlamp' },   // what the app shows on first load and after Reset
     cmf, XYZ_TO_SRGB, D65: D65.slice(),
     resolveScene, spectralPlan, autoExposure,
     // extras beyond the contract
@@ -6271,8 +6271,11 @@ void main() {
     const [luxMin, luxMax] = span(lux, 1e-7, 1e5), [bgMin, bgMax] = span(bg, 1e-5, 1e4);
     const sc = () => invalidate('scene'), dp = () => { invalidate('display'); kickExposure(false); };
     distSpec = eyeSpecs.find((x) => x.role === 'distance' && x.type === 'range') || null;
+    // The default scene also sets the default size, light levels and field of view, so that first
+    // load and Reset show exactly what picking that scene shows.
+    const m0 = scenes.length ? sceneMeta(dflt(scenes, LD.sceneId)) : null, sg0 = (m0 && m0.suggest) || {};
+    const hint0 = (v, fallback) => (isNum(v) && v > 0 ? v : fallback);
     if (distSpec && scenes.length) {                      // the default distance is the default scene's
-      const m0 = sceneMeta(dflt(scenes, LD.sceneId));
       if (m0 && isNum(m0.distanceM) && m0.distanceM > 0) { distSpec.default = coerce(distSpec, m0.distanceM); eyeDefaults[distSpec.id] = distSpec.default; }
     }
     srcSpecs = [
@@ -6280,18 +6283,18 @@ void main() {
         help: 'Arrangement of emitters in the visual field.' },
       spectra.length && { id: 'spectrum', key: 'spec', label: 'Spectrum', type: 'select', options: spectra, default: dflt(spectra, LD.spectrumId), wide: true, apply: sc,
         help: 'Spectral power distribution of the source. The image is integrated over it, wavelength by wavelength.' },
-      { id: 'sizeArcmin', key: 'size', label: 'Angular size', type: 'range', scale: 'log', min: 0.1, max: 120, default: 1, unit: 'arcmin', apply: () => { rememberSource(); sc(); },
+      { id: 'sizeArcmin', key: 'size', label: 'Angular size', type: 'range', scale: 'log', min: 0.1, max: 120, default: hint0(m0 && m0.usesSize !== false ? m0.defaultSizeArcmin : 0, 1), unit: 'arcmin', apply: () => { rememberSource(); sc(); },
         help: 'Angular extent of the source seen from the eye, in arc-minutes. 1′ is a 3 mm LED at 10 m; the Moon is about 31′. Point scenes ignore it.' },
-      { id: 'lux', key: 'lux', label: 'Illuminance at the eye', type: 'range', scale: 'log', min: luxMin, max: luxMax, default: 0.01, unit: 'lx', examples: lux, apply: () => { rememberSource(); dp(); },
+      { id: 'lux', key: 'lux', label: 'Illuminance at the eye', type: 'range', scale: 'log', min: luxMin, max: luxMax, default: hint0(sg0.lux, 0.01), unit: 'lx', examples: lux, apply: () => { rememberSource(); dp(); },
         help: 'Light arriving at the cornea from the whole scene. It sets how far out the faint skirts of the pattern rise above the background.' },
-      { id: 'bg', key: 'bg', label: 'Background luminance', type: 'range', scale: 'log', min: bgMin, max: bgMax, default: 0.01, unit: 'cd/m²', examples: bg, apply: dp,
+      { id: 'bg', key: 'bg', label: 'Background luminance', type: 'range', scale: 'log', min: bgMin, max: bgMax, default: hint0(sg0.backgroundCdM2, 0.01), unit: 'cd/m²', examples: bg, apply: dp,
         help: 'Luminance of the surround the source is seen against. It also sets the automatic exposure (the adaptation state of the eye).' },
     ].filter(Boolean);
 
     // --- view
     const vw = () => { invalidate('view'); drawOverlay(); };
     viewSpecs = [
-      { id: 'fovDeg', key: 'fov', label: 'Field of view', type: 'range', scale: 'log', min: FOV_MIN, max: FOV_MAX, default: FOV_DEFAULT, unit: '°', apply: vw,
+      { id: 'fovDeg', key: 'fov', label: 'Field of view', type: 'range', scale: 'log', min: FOV_MIN, max: FOV_MAX, default: hint0(sg0.fovDeg, FOV_DEFAULT), unit: '°', apply: vw,
         help: 'Angular width of the image. You can also zoom with the mouse wheel over the image, or + and − when it has focus.' },
       { id: 'exposure', key: 'exp', label: 'Exposure', type: 'select', default: 'auto', apply: () => kickExposure(true),
         options: [{ value: 'auto', label: 'Auto' }, { value: 'adapted', label: 'Adapted eye' }, { value: 'fit', label: 'Fit image' }],
@@ -8023,13 +8026,13 @@ void main() {
     sim.addEventListener('pointermove', move);
     sim.addEventListener('pointerdown', move);
     sim.addEventListener('pointerleave', () => { hover.active = false; updateHover(); drawOverlay(); });
-    sim.addEventListener('dblclick', () => setFov(FOV_DEFAULT));
+    sim.addEventListener('dblclick', () => setFov((viewSpecs.find((x) => x.id === 'fovDeg') || {}).default || FOV_DEFAULT));
     sim.addEventListener('click', (e) => { move(e); guard('Focus', focusAtPointer); });
     sim.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === '+' || e.key === '=') setFov(S.view.fovDeg / 1.25);
       else if (e.key === '-' || e.key === '_') setFov(S.view.fovDeg * 1.25);
-      else if (e.key === '0') setFov(FOV_DEFAULT);
+      else if (e.key === '0') setFov((viewSpecs.find((x) => x.id === 'fovDeg') || {}).default || FOV_DEFAULT);
       else return;
       e.preventDefault();
     });
