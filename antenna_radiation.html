@@ -606,7 +606,17 @@ const ROT_HANDLE_RADIUS = 6;
 // ===== DOM Elements =====
 const $ = (id) => document.getElementById(id);
 const canvas = $('simCanvas');
-const ctx = canvas.getContext('2d');
+const mainCtx = canvas.getContext('2d');
+let ctx = mainCtx;            // where the draw functions paint: the map canvas, or the lifted layer (see render)
+// A second canvas over the map. While a probe is dragged everything above the heatmap
+// and the grid (buildings, rays, transmitter, probes, labels) is drawn on it, so a frame
+// of the drag does not repaint the heatmap. It is hidden the rest of the time.
+const overCanvas = document.createElement('canvas');
+overCanvas.id = 'overCanvas';
+overCanvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none;';
+canvas.insertAdjacentElement('afterend', overCanvas);
+const overCtx = overCanvas.getContext('2d');
+let lifted = false, liftKey = '', baseStamp = 0;      // baseStamp goes up whenever the heatmap image changes
 const heatOpacitySlider = $('heatOpacity');
 const heatOpacityVal = $('heatOpacityVal');
 const sigMinSlider = $('sigMin');
@@ -1149,6 +1159,13 @@ function buildScene(buildings, antennaX, antennaY, params) {
     // scratch for grid passes: reflection images that can reach each column of the
     // row being worked on (see rowCandidates). col < 0 means "consider every image".
     col: -1, rowKey: null, hp1: null, hp2: null, c1off: null, c1list: null, c2off: null, c2list: null, cg0: null, cg1: null,
+    // the same for the edge terms (see edgeCandidates): image-corner pairs and corner-corner pairs
+    // that can matter in each column. rowEdge says whether the lists of the current row are valid.
+    lsOff: null, lsList: null, lsEx: 0, // corners near each direction from each corner (see buildLegSectors)
+    fine: false,                        // the grid being worked on is big enough to pay for the direction tables
+    secOff: null, secList: null,        // buildings by direction as seen from each corner (see buildSectors)
+    rowEdge: false, hpP: null, hpPfor: null, pImg: null, cpOff: null, cpList: null,
+    xpC: null, xpX: null, hpX: null, hpXex: 0, cxOff: null, cxList: null,
   };
   for (let b = 0; b < nB; b++) {
     const bd = buildings[b];
@@ -1353,25 +1370,158 @@ const NEGLIGIBLE = 1e-4;
 function rxCrossAt(sc, c, px, py, bRx) {
   if (sc.rxStamp[c] === sc.stamp) return sc.rxCross[c];
   sc.rxStamp[c] = sc.stamp;
-  const r = segCross(sc, sc.cX[c], sc.cY[c], px, py, bRx, c);
+  const r = cornerCross(sc, c, px, py, bRx);
   sc.rxIn[c] = _inLen;
   return (sc.rxCross[c] = r);
 }
 
-// Smallest excess path (m) that any corner adds to the leg corner c -> receiver, i.e.
-// how closely that leg passes another corner. Worked out once per receiver and corner.
-function rxLegExcess(sc, c) {
+// Directions around a corner are split into SECTORS equal steps of a "pseudo angle"
+// (monotonic in the true angle, no trigonometry): 1 - dx / (|dx| + |dy|), negated for
+// dy < 0, so it runs from -2 to 2 once round.
+const SECTORS = 64;
+function pseudoAngle(dx, dy) {
+  const p = 1 - dx / ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy));
+  return dy < 0 ? -p : p;
+}
+// For every corner and sector: the buildings (ascending) whose bounding box, grown by a
+// millimetre, can be met by a ray leaving the corner in that sector, with one sector to
+// spare on each side. A building left out cannot be crossed by such a ray.
+function buildSectors(sc) {
+  const nC = sc.nC, nB = sc.nB, bb = sc.bbox, S = SECTORS, M = 1e-3;
+  const off = new Int32Array(nC * S + 1), tmp = [], pa = new Float64Array(4), per = [];
+  for (let s = 0; s < S; s++) per.push([]);
+  for (let c = 0; c < nC; c++) {
+    const x = sc.cX[c], y = sc.cY[c];
+    for (let s = 0; s < S; s++) per[s].length = 0;
+    for (let b = 0; b < nB; b++) {
+      const q = b * 4, x0 = bb[q] - M, x1 = bb[q + 1] + M, y0 = bb[q + 2] - M, y1 = bb[q + 3] + M;
+      let s0 = 0, s1 = S - 1;                                            // the corner is in or on the box: any direction
+      if (!(x >= x0 && x <= x1 && y >= y0 && y <= y1)) {
+        pa[0] = pseudoAngle(x0 - x, y0 - y); pa[1] = pseudoAngle(x1 - x, y0 - y); pa[2] = pseudoAngle(x1 - x, y1 - y); pa[3] = pseudoAngle(x0 - x, y1 - y);
+        pa.sort();
+        // the box spans less than half a turn: it fills the arc that is left when the widest gap is taken out
+        let gap = pa[0] + 4 - pa[3], lo = pa[0], hi = pa[3];
+        for (let k = 0; k < 3; k++) if (pa[k + 1] - pa[k] > gap) { gap = pa[k + 1] - pa[k]; lo = pa[k + 1]; hi = pa[k] + 4; }
+        s0 = Math.floor((lo + 2) * S / 4) - 1; s1 = Math.floor((hi + 2) * S / 4) + 1;
+        if (!(s1 - s0 < S - 1)) { s0 = 0; s1 = S - 1; }
+      }
+      for (let s = s0; s <= s1; s++) per[((s % S) + S) % S].push(b);     // b ascends, so every list stays sorted
+    }
+    for (let s = 0; s < S; s++) { off[c * S + s] = tmp.length; for (const b of per[s]) tmp.push(b); }
+  }
+  off[nC * S] = tmp.length;
+  sc.secList = Int16Array.from(tmp); sc.secOff = off;
+}
+// segCross() for the segment corner c -> receiver (px, py), with `c` as the memo slot:
+// the same tests on the same buildings in the same order, minus the buildings that the
+// sector table rules out. The length is sc.dRx[c] (the same number segCross would work out).
+// Keep the crossing test in step with segCross.
+function cornerCross(sc, c, x2, y2, budget) {
+  const x1 = sc.cX[c], y1 = sc.cY[c];
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = sc.dRx[c];
+  if (!(len >= 1e-9)) return segCross(sc, x1, y1, x2, y2, budget, c);
+  if (sc.secOff === null) { if (!sc.fine) return segCross(sc, x1, y1, x2, y2, budget, c); buildSectors(sc); }
+  _inLen = 0;
+  const ux = dx / len, uy = dy / len;
+  const loX = x1 < x2 ? x1 : x2, hiX = x1 < x2 ? x2 : x1;
+  const loY = y1 < y2 ? y1 : y2, hiY = y1 < y2 ? y2 : y1;
+  const eP = sc.eP, bb = sc.bbox, bc = sc.bctr;
+  const aux = ux < 0 ? -ux : ux, auy = uy < 0 ? -uy : uy;
+  let sec = ((pseudoAngle(dx, dy) + 2) * (SECTORS / 4)) | 0;
+  if (sec >= SECTORS) sec = SECTORS - 1; else if (!(sec >= 0)) return segCross(sc, x1, y1, x2, y2, budget, c);
+  const lst = sc.secList, l0 = sc.secOff[c * SECTORS + sec], l1 = sc.secOff[c * SECTORS + sec + 1];
+  const first = sc.blk[c];
+  let n = 0;
+  for (let it = first >= 0 ? l0 - 1 : l0; it < l1; it++) {
+    const b = it < l0 ? first : lst[it];
+    if (b === first && it >= l0) continue;
+    const q = b * 4;
+    if (hiX < bb[q] || loX > bb[q + 1] || hiY < bb[q + 2] || loY > bb[q + 3]) continue;
+    const off = ux * (bc[q + 1] - y1) - uy * (bc[q] - x1);
+    if ((off < 0 ? -off : off) > aux * bc[q + 3] + auy * bc[q + 2]) continue;
+    const o = b * 16;
+    let tE = 0, tX = len, hit = true;
+    for (let k = 0; k < 16; k += 4) {
+      const nx = eP[o + k + 2], ny = eP[o + k + 3];
+      const dist = (x1 - eP[o + k]) * nx + (y1 - eP[o + k + 1]) * ny + GEOM_EPS;
+      const den = ux * nx + uy * ny;
+      if (den > -1e-12 && den < 1e-12) { if (dist >= 0) { hit = false; break; } }
+      else {
+        const t = -dist / den;
+        if (den < 0) { if (t > tE) tE = t; } else if (t < tX) tX = t;
+        if (tE >= tX) { hit = false; break; }
+      }
+    }
+    if (hit && tX - tE > 1e-7) {
+      if (tE > GEOM_TOL) n++;
+      if (tX < len - GEOM_TOL) n++;
+      if (n > budget) { sc.blk[c] = b; return -1; }
+      _inLen += tX - tE;
+    }
+  }
+  return n;
+}
+
+// Smallest excess path (m) that any corner adds to the leg corner c -> receiver (px, py),
+// i.e. how closely that leg passes another corner, as far as it matters: the exact
+// minimum when it is below mp.exLit (then a grazing loss applies), otherwise just some
+// value that is not below mp.exLit. Only use it through grazeFactor(). Worked out once
+// per receiver and corner. A corner x can bring the excess under exLit only if the
+// receiver lies in a narrow cone from c about the direction of x, so the corners worth
+// a look are listed per direction sector (buildLegSectors).
+function rxLegExcess(sc, c, mp, px, py) {
   if (sc.legStamp[c] === sc.stamp) return sc.legEx[c];
   sc.legStamp[c] = sc.stamp;
-  const dRx = sc.dRx, dCC = sc.dCC, nC = sc.nC, r = dRx[c];
+  const dRx = sc.dRx, dCC = sc.dCC, nC = sc.nC, r = dRx[c], o = c * nC;
   let best = Infinity;
-  for (let x = 0, o = c * nC; x < nC; x++) {
-    const rx = dRx[x];
-    if (rx < 0 || x === c) continue;
+  if (!(r > 1e-9) || (!sc.fine && (sc.lsOff === null || sc.lsEx !== mp.exLit))) {
+    for (let x = 0; x < nC; x++) {
+      const rx = dRx[x];
+      if (rx < 0 || x === c) continue;
+      const e = dCC[o + x] + rx - r;
+      if (e < best) best = e;
+    }
+    return (sc.legEx[c] = best);
+  }
+  if (sc.lsOff === null || sc.lsEx !== mp.exLit) buildLegSectors(sc, mp.exLit);
+  let sec = ((pseudoAngle(px - sc.cX[c], py - sc.cY[c]) + 2) * (SECTORS / 4)) | 0;
+  if (sec >= SECTORS) sec = SECTORS - 1;
+  const lst = sc.lsList;
+  for (let k = sc.lsOff[c * SECTORS + sec], ke = sc.lsOff[c * SECTORS + sec + 1]; k < ke; k++) {
+    const x = lst[k], rx = dRx[x];
+    if (rx < 0) continue;
     const e = dCC[o + x] + rx - r;
     if (e < best) best = e;
   }
   return (sc.legEx[c] = best);
+}
+// For every corner c and direction sector: the other corners x (ascending) that can add
+// less than exLit to a leg leaving c in that sector. The receiver then lies within the
+// angle acos(1 - exLit / |cx|) of the direction c -> x; a margin and one sector to spare
+// on each side are added.
+function buildLegSectors(sc, exLit) {
+  const nC = sc.nC, S = SECTORS, off = new Int32Array(nC * S + 1), tmp = [], per = [];
+  for (let s = 0; s < S; s++) per.push([]);
+  for (let c = 0; c < nC; c++) {
+    for (let s = 0; s < S; s++) per[s].length = 0;
+    for (let x = 0; x < nC; x++) {
+      if (x === c || !sc.cOK[x]) continue;
+      const dx = sc.cX[x] - sc.cX[c], dy = sc.cY[x] - sc.cY[c], d = Math.sqrt(dx * dx + dy * dy);
+      const cs = 1 - exLit / d - 1e-4;
+      if (!(cs > 0.05)) { for (let s = 0; s < S; s++) per[s].push(x); continue; }
+      const sn = Math.sqrt(1 - cs * cs), ux = dx / d, uy = dy / d;
+      const lo = pseudoAngle(ux * cs + uy * sn, uy * cs - ux * sn);     // direction turned by -half
+      let hi = pseudoAngle(ux * cs - uy * sn, uy * cs + ux * sn);        // and by +half
+      if (hi < lo) hi += 4;
+      const s0 = Math.floor((lo + 2) * S / 4) - 1, s1 = Math.floor((hi + 2) * S / 4) + 1;
+      if (!(s1 - s0 < S - 1)) { for (let s = 0; s < S; s++) per[s].push(x); continue; }
+      for (let s = s0; s <= s1; s++) per[((s % S) + S) % S].push(x);     // x ascends, so every list stays sorted
+    }
+    for (let s = 0; s < S; s++) { off[c * S + s] = tmp.length; for (const x of per[s]) tmp.push(x); }
+  }
+  off[nC * S] = tmp.length;
+  sc.lsList = Int32Array.from(tmp); sc.lsOff = off; sc.lsEx = exLit;
 }
 // Loss factor (0.25 .. 1) for a ray that passes a corner with the given excess path on its lit side
 function grazeFactor(mp, excess) { return excess < mp.exLit ? knifeEdgeFactor(-vFromExcess(mp, excess)) : 1; }
@@ -1381,7 +1531,16 @@ function legMinExcess(sc, x1, y1, x2, y2, lim) {
   if (L < 1e-6) return lim;
   const inv = 1 / L, cX = sc.cX, cY = sc.cY, dRx = sc.dRx;
   let best = lim;
+  // A corner further than sqrt(lim * L / 2) from the line of the leg never passes the
+  // test below (best only shrinks), so a building whose box is further away than that
+  // is skipped as a whole. reach: that distance with a margin, along the unit normal.
+  const bc = sc.bctr, reach = Math.sqrt(lim * L * 0.5) * 1.000001 + 1e-9;
+  const ux = dx * inv, uy = dy * inv, aux = ux < 0 ? -ux : ux, auy = uy < 0 ? -uy : uy;
   for (let c = 0, nC = sc.nC; c < nC; c++) {
+    if ((c & 3) === 0) {
+      const q = c, off = ux * (bc[q + 1] - y1) - uy * (bc[q] - x1);
+      if ((off < 0 ? -off : off) > aux * bc[q + 3] + auy * bc[q + 2] + reach) { c += 3; continue; }
+    }
     if (dRx[c] < 0) continue;
     const vx = cX[c] - x1, vy = cY[c] - y1;
     const s = (vx * dx + vy * dy) * inv;
@@ -1403,6 +1562,49 @@ function buildSeeList(sc, c) {
   if (sc.seeN + list.length > sc.seeList.length) { const g = new Int32Array(Math.max(sc.seeList.length * 2, sc.seeN + list.length)); g.set(sc.seeList.subarray(0, sc.seeN)); sc.seeList = g; }
   sc.seeOff[c] = sc.seeN; sc.seeLen[c] = list.length;
   for (const x of list) sc.seeList[sc.seeN++] = x;
+}
+
+// One reflected ray bent at an edge (pair q of the image of wall w; see buildEdgePairs),
+// once the pair has passed the distance test. kx, ky: receiver minus the pair's point K,
+// k2 its square; rd: distance image -> receiver. Returns the path gain, or -1 for no path.
+function edgePairGain(sc, mp, q, w, px, py, kx, ky, k2, rd, bRx, rxB, kIn, rec) {
+  const c = sc.pC[q];
+  if (sc.dRx[c] < 0) return -1;
+  const kd = Math.sqrt(k2);
+  const v = vFromExcess(mp, sc.pS[q] + kd - rd);
+  if (v >= V_T2) return -1;
+  const eP = sc.eP, cX = sc.cX, cY = sc.cY, o = w * 4, nx = eP[o + 2], ny = eP[o + 3];
+  let g, hx, hy;
+  if (sc.pKind[q] === 0) {
+    const rc = rxCrossAt(sc, c, px, py, bRx);
+    if (rc < 0) return -1;
+    g = wallReflectance(mp, sc.pCos[q]) * mp.leTab[sc.pPre[q] + rc] * grazeFactor(mp, rxLegExcess(sc, c, mp, px, py));
+    if (kIn > 0) g *= Math.exp(-kIn * (sc.pIn[q] + sc.rxIn[c]));
+    if (rec) { hx = sc.pHx[q]; hy = sc.pHy[q]; }
+  } else {
+    if ((w >> 2) === rxB) return -1;
+    const den = kx * nx + ky * ny;
+    if (den <= 1e-12) return -1;
+    const t = ((eP[o] - sc.pKx[q]) * nx + (eP[o + 1] - sc.pKy[q]) * ny) / den;
+    if (t <= 1e-9 || t >= 1) return -1;
+    hx = sc.pKx[q] + t * kx; hy = sc.pKy[q] + t * ky;
+    const u = (hy - eP[o + 1]) * nx - (hx - eP[o]) * ny;
+    if (u < -1e-6 || u > sc.eLen[w] + 1e-6) return -1;
+    if (segCross(sc, cX[c], cY[c], hx, hy, 0) < 0) return -1;
+    const c2 = segCross(sc, hx, hy, px, py, bRx);
+    if (c2 < 0) return -1;
+    g = wallReflectance(mp, den / kd) * mp.leTab[sc.pPre[q] + c2];
+    if (kIn > 0) g *= Math.exp(-kIn * (sc.pIn[q] + _inLen));
+    g *= grazeFactor(mp, legMinExcess(sc, hx, hy, px, py, legMinExcess(sc, cX[c], cY[c], hx, hy, mp.exLit)));
+  }
+  g *= pathGain(mp, sc.pS[q] + kd) * knifeEdgeFactor(v) * edgeTaper(v);
+  if (rec) {
+    const ax = sc.ax, ay = sc.ay;
+    rec.push(sc.pKind[q] === 0
+      ? { type: 'reflected-diffracted', component: 'reflected', gain: g, v, points: (hx === cX[c] && hy === cY[c]) ? [[ax, ay], [hx, hy], [px, py]] : [[ax, ay], [hx, hy], [cX[c], cY[c]], [px, py]] }
+      : { type: 'diffracted-reflected', component: 'reflected', gain: g, v, points: [[ax, ay], [cX[c], cY[c]], [hx, hy], [px, py]] });
+  }
+  return g;
 }
 
 // Fills out[0..4] with the path gain of each component at receiver (px, py).
@@ -1524,7 +1726,7 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
         const exR = Math.sqrt(t * t + (H - ht) * (H - ht)) + Math.sqrt(r * r + (H - hr) * (H - hr)) - d3;
         const vR = (H > ht - dh * t / (t + r + 1e-12)) ? vFromExcess(mp, exR) : -vFromExcess(mp, exR);
         let k1 = knifeEdgeFactor(v);
-        const kn = grazeFactor(mp, sc.txEx[minC]) * grazeFactor(mp, rxLegExcess(sc, minC));
+        const kn = grazeFactor(mp, sc.txEx[minC]) * grazeFactor(mp, rxLegExcess(sc, minC, mp, px, py));
         if (kn < 1) k1 *= 1 - (1 - k1) / 0.75 * (1 - kn);
         f = k1 + knifeEdgeFactor(vR) + mp.leTab[2];
         if (f > 1) f = 1; else lim = minC;
@@ -1569,7 +1771,7 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
         let g = pathGain(mp, dTx[c] + dRx[c]) * pw * mp.leTab[tc + rc];
         // any other corner that either leg of the bent ray just clears (not worth
         // working out for a term that is a negligible part of what is already there)
-        if (g > NEGLIGIBLE * (floorSum + diff)) g *= grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, c));
+        if (g > NEGLIGIBLE * (floorSum + diff)) g *= grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, c, mp, px, py));
         if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[c] + rxIn[c]));
         diff += g;
         if (rec) rec.push({ type: 'diffracted', component: 'diffracted', gain: g, points: [[ax, ay], [cX[c], cY[c]], [px, py]] });
@@ -1606,7 +1808,27 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
     // corner is only just in the way (fades out between v = V_T1 and V_T2).
     if (edge) {
       const dCC = sc.dCC, exMax = mp.exMax;
-      for (let c = 0; c < nC; c++) {
+      if (sc.col >= 0 && sc.rowEdge) {
+        // grid pass: only the corner pairs whose zone reaches this column (same pairs, same order)
+        const xl = sc.cxList, xpC = sc.xpC, xpX = sc.xpX;
+        let c = -1, skip = true, r = 0, o = 0;
+        for (let k = sc.cxOff[sc.col], ke = sc.cxOff[sc.col + 1]; k < ke; k++) {
+          const q = xl[k];
+          if (xpC[q] !== c) { c = xpC[q]; skip = dRx[c] < 0 || rxCrossAt(sc, c, px, py, bRx) >= 0; r = dRx[c]; o = c * nC; }
+          if (skip) continue;
+          const x = xpX[q], rx = dRx[x];
+          if (rx < 0) continue;
+          const e = dCC[o + x] + rx - r;
+          if (e >= exMax) continue;
+          const rn = rxCrossAt(sc, x, px, py, bRx);
+          if (rn < 0) continue;
+          const vs = vFromExcess(mp, e);
+          let g = doubleDiffraction(mp, d, dCC[o + x], dTx[c], r, dTx[x], rx) * edgeTaper(vs) * mp.leTab[txCross[c] + rn]
+                * grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, x, mp, px, py));
+          if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[c] + rxIn[x]));
+          diff += g;
+        }
+      } else for (let c = 0; c < nC; c++) {
         if (dRx[c] < 0 || txCross[c] < 0 || rxCrossAt(sc, c, px, py, bRx) >= 0) continue;
         const r = dRx[c], o = c * nC;
         if (sc.seeOff[c] < 0) buildSeeList(sc, c);
@@ -1620,7 +1842,7 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
           if (rn < 0) continue;
           const vs = vFromExcess(mp, e);
           let g = doubleDiffraction(mp, d, dCC[o + x], dTx[c], r, dTx[x], rx) * edgeTaper(vs) * mp.leTab[txCross[c] + rn]
-                * grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, x));
+                * grazeFactor(mp, sc.txEx[c]) * grazeFactor(mp, rxLegExcess(sc, x, mp, px, py));
           if (kIn > 0) g *= Math.exp(-kIn * (sc.txIn[c] + rxIn[x]));
           diff += g;
           if (rec) rec.push({ type: 'double-diffracted', component: 'diffracted', gain: g, points: [[ax, ay], [cX[c], cY[c]], [cX[x], cY[x]], [px, py]] });
@@ -1687,8 +1909,34 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
     // reflecting wall itself; kind 1: diffraction then reflection, corner mirrored in
     // the wall). They carry the reflected field across its shadow boundaries.
     if (edge) {
-      const exMax = mp.exMax, pC = sc.pC, pKind = sc.pKind, pCos = sc.pCos, pPre = sc.pPre;
-      for (let i = 0, n1 = sc.n1; i < n1; i++) {
+      const exMax = mp.exMax, pMid = sc.pMid, pCone = sc.pCone;
+      if (sc.col >= 0 && sc.rowEdge) {
+        // grid pass: only the pairs whose zone reaches this column (same pairs, same order)
+        const pl = sc.cpList, pImg = sc.pImg;
+        let ci = -1, skip = true, rx = 0, ry = 0, rd = 0, qm = 0, run0 = false, run1 = false, w = 0;
+        for (let k = sc.cpOff[sc.col], ke = sc.cpOff[sc.col + 1]; k < ke; k++) {
+          const q = pl[k], i = pImg[q];
+          if (i !== ci) {
+            ci = i; skip = litStamp[i] === stamp;
+            if (skip) continue;
+            rx = px - i1x[i]; ry = py - i1y[i];
+            rd = Math.sqrt(rx * rx + ry * ry);
+            qm = pMid[i];
+            const b3 = i * 3;
+            run0 = rx * pCone[b3] + ry * pCone[b3 + 1] >= pCone[b3 + 2] * rd;
+            w = i1w[i];
+            const wq = w * 4;
+            run1 = (px - eP[wq]) * eP[wq + 2] + (py - eP[wq + 1]) * eP[wq + 3] > 1e-9;
+          } else if (skip) continue;
+          if (q < qm ? !run0 : !run1) continue;
+          const m = rd + exMax - pS[q];
+          if (m <= 0) continue;
+          const kx = px - pKx[q], ky = py - pKy[q], k2 = kx * kx + ky * ky;
+          if (k2 >= m * m) continue;
+          const g = edgePairGain(sc, mp, q, w, px, py, kx, ky, k2, rd, bRx, rxB, kIn, rec);
+          if (g >= 0) refl += g;
+        }
+      } else for (let i = 0, n1 = sc.n1; i < n1; i++) {
         if (litStamp[i] === stamp) continue;
         const q0 = pOff[i], q1 = pOff[i + 1];
         if (q0 === q1) continue;
@@ -1699,9 +1947,9 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
         // first the corners seen through the wall (they all lie inside a narrow cone from
         // the image: skip the run when the receiver is well outside it), then the mirrored
         // corners (they need the receiver in front of the wall).
-        const qm = sc.pMid[i], b3 = i * 3;
-        const run0 = rx * sc.pCone[b3] + ry * sc.pCone[b3 + 1] >= sc.pCone[b3 + 2] * rd;
-        const wq = i1w[i] * 4;
+        const qm = pMid[i], b3 = i * 3;
+        const run0 = rx * pCone[b3] + ry * pCone[b3 + 1] >= pCone[b3 + 2] * rd;
+        const w = i1w[i], wq = w * 4;
         const run1 = (px - eP[wq]) * eP[wq + 2] + (py - eP[wq + 1]) * eP[wq + 3] > 1e-9;
         for (let q = run0 ? q0 : qm; q < q1; q++) {
           if (q === qm && !run1) break;
@@ -1709,42 +1957,8 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
           if (m <= 0) { if (q < qm) { q = qm - 1; continue; } break; }
           const kx = px - pKx[q], ky = py - pKy[q], k2 = kx * kx + ky * ky;
           if (k2 >= m * m) continue;
-          const c = pC[q];
-          if (dRx[c] < 0) continue;
-          const kd = Math.sqrt(k2);
-          const v = vFromExcess(mp, pS[q] + kd - rd);
-          if (v >= V_T2) continue;
-          const w = i1w[i], o = w * 4, nx = eP[o + 2], ny = eP[o + 3];
-          let g, hx, hy;
-          if (pKind[q] === 0) {
-            const rc = rxCrossAt(sc, c, px, py, bRx);
-            if (rc < 0) continue;
-            g = wallReflectance(mp, pCos[q]) * mp.leTab[pPre[q] + rc] * grazeFactor(mp, rxLegExcess(sc, c));
-            if (kIn > 0) g *= Math.exp(-kIn * (sc.pIn[q] + sc.rxIn[c]));
-            if (rec) { hx = sc.pHx[q]; hy = sc.pHy[q]; }
-          } else {
-            if ((w >> 2) === rxB) continue;
-            const den = kx * nx + ky * ny;
-            if (den <= 1e-12) continue;
-            const t = ((eP[o] - pKx[q]) * nx + (eP[o + 1] - pKy[q]) * ny) / den;
-            if (t <= 1e-9 || t >= 1) continue;
-            hx = pKx[q] + t * kx; hy = pKy[q] + t * ky;
-            const u = (hy - eP[o + 1]) * nx - (hx - eP[o]) * ny;
-            if (u < -1e-6 || u > sc.eLen[w] + 1e-6) continue;
-            if (segCross(sc, cX[c], cY[c], hx, hy, 0) < 0) continue;
-            const c2 = segCross(sc, hx, hy, px, py, bRx);
-            if (c2 < 0) continue;
-            g = wallReflectance(mp, den / kd) * mp.leTab[pPre[q] + c2];
-            if (kIn > 0) g *= Math.exp(-kIn * (sc.pIn[q] + _inLen));
-            g *= grazeFactor(mp, legMinExcess(sc, hx, hy, px, py, legMinExcess(sc, cX[c], cY[c], hx, hy, mp.exLit)));
-          }
-          g *= pathGain(mp, pS[q] + kd) * knifeEdgeFactor(v) * edgeTaper(v);
-          refl += g;
-          if (rec) {
-            rec.push(pKind[q] === 0
-              ? { type: 'reflected-diffracted', component: 'reflected', gain: g, v, points: (hx === cX[c] && hy === cY[c]) ? [[ax, ay], [hx, hy], [px, py]] : [[ax, ay], [hx, hy], [cX[c], cY[c]], [px, py]] }
-              : { type: 'diffracted-reflected', component: 'reflected', gain: g, v, points: [[ax, ay], [cX[c], cY[c]], [hx, hy], [px, py]] });
-          }
+          const g = edgePairGain(sc, mp, q, w, px, py, kx, ky, k2, rd, bRx, rxB, kIn, rec);
+          if (g >= 0) refl += g;
         }
       }
     }
@@ -1898,7 +2112,8 @@ function beamPlanes(sc, n, ix, iy, iw) {
   return hp;
 }
 // Column range of each image for the row at height wy, as one list per column
-function rowLists(sc, n, hp, wy, bx, bw, gridW, offKey, listKey) {
+function rowLists(sc, n, hp, wy, bx, bw, gridW, offKey, listKey, stride) {
+  const st = stride || 9;                 // numbers per item in hp: three per half-plane
   let off = sc[offKey];
   if (!off || off.length !== gridW + 1) off = sc[offKey] = new Int32Array(gridW + 1);
   if (!sc.cg0 || sc.cg0.length < n) { sc.cg0 = new Int32Array(n); sc.cg1 = new Int32Array(n); }
@@ -1907,7 +2122,7 @@ function rowLists(sc, n, hp, wy, bx, bw, gridW, offKey, listKey) {
   let total = 0;
   for (let i = 0; i < n; i++) {
     let lo = -Infinity, hi = Infinity, empty = false;
-    for (let q = i * 9, qe = q + 9; q < qe; q += 3) {
+    for (let q = i * st, qe = q + st; q < qe; q += 3) {
       const a = hp[q], r = -(hp[q + 1] * wy + hp[q + 2]);       // need a * x >= r
       if (a > 1e-12) { const x = r / a; if (x > lo) lo = x; }
       else if (a < -1e-12) { const x = r / a; if (x < hi) hi = x; }
@@ -1936,30 +2151,100 @@ function rowLists(sc, n, hp, wy, bx, bw, gridW, offKey, listKey) {
   for (let c = gridW; c > 0; c--) off[c] = off[c - 1];
   off[0] = 0;
 }
-function rowCandidates(sc, maxBounces, wy, bx, bw, gridW) {
-  const key = sc.rowKey;
-  if (key && key[0] === wy && key[1] === bx && key[2] === bw && key[3] === gridW && key[4] === maxBounces) return;
+// An edge term (a ray bent at corner K after leaving from point O: O is a wall image
+// for the reflected rays, another corner for the corner-to-corner rays) is dropped once
+// K adds more than mp.exMax to the path O -> receiver. That confines the receiver to a
+// cone from O about the direction of K with cos(half angle) = 1 - exMax / |OK|. The cone
+// is stored as half-planes in the layout rowLists() takes (first plane: always true),
+// opened by a small margin; where it is 90 degrees or wider there is no limit.
+function conePlanes(n, ox, oy, kx, ky, exMax) {
+  const hp = new Float64Array(n * 9);
+  for (let i = 0; i < n; i++) {
+    const q = i * 9;
+    hp[q + 2] = 1; hp[q + 5] = 1; hp[q + 8] = 1;
+    const dx = kx[i] - ox[i], dy = ky[i] - oy[i], s = Math.sqrt(dx * dx + dy * dy);
+    const cs = 1 - exMax / s;
+    if (!(cs > 0.05)) continue;                              // wide open (or K at O): any column
+    const half = Math.acos(cs) + 1e-4, ch = Math.cos(half), sh = Math.sin(half);
+    const ux = dx / s, uy = dy / s;
+    const slack = 1e-6 + 1e-9 * (1 + Math.abs(ox[i]) + Math.abs(oy[i]));
+    for (let e = 0; e < 2; e++) {
+      const sg = e ? -sh : sh;
+      const ex = ux * ch - uy * sg, ey = uy * ch + ux * sg;   // edge of the cone: the axis turned by +half / -half
+      // inside means: to the right of the +half edge, to the left of the -half edge
+      const a = e ? -ey : ey, b = e ? ex : -ex;
+      hp[q + 3 + e * 3] = a; hp[q + 4 + e * 3] = b; hp[q + 5 + e * 3] = slack - (a * ox[i] + b * oy[i]);
+    }
+  }
+  return hp;
+}
+// Candidate lists of the current row for the edge terms (see evalPoint): cpOff / cpList
+// hold image-corner pairs (indices into sc.pC ...), cxOff / cxList corner-corner pairs
+// (indices into sc.xpC / sc.xpX: corner c the Tx sees, corner x of another building that
+// c sees, in the order evalPoint walks them).
+function edgeCandidates(sc, mp, wy, bx, bw, gridW) {
+  if (sc.pOff === null || sc.pFreq !== mp.lambda) buildEdgePairs(sc, mp);
+  if (sc.hpPfor !== sc.pOff) {
+    const n1 = sc.n1, nP = sc.pOff[n1], img = new Int32Array(nP), ox = new Float64Array(nP), oy = new Float64Array(nP);
+    for (let i = 0; i < n1; i++) for (let q = sc.pOff[i]; q < sc.pOff[i + 1]; q++) { img[q] = i; ox[q] = sc.i1x[i]; oy[q] = sc.i1y[i]; }
+    // five half-planes per pair: the cone, and for a mirrored corner (kind 1) also the beam
+    // from the mirror point through the reflecting wall, exactly as for a wall image
+    const cone = conePlanes(nP, ox, oy, sc.pKx, sc.pKy, mp.exMax), wl = new Int32Array(nP);
+    for (let q = 0; q < nP; q++) wl[q] = sc.i1w[img[q]];
+    const beam = beamPlanes(sc, nP, sc.pKx, sc.pKy, wl), hp = new Float64Array(nP * 15);
+    for (let q = 0; q < nP; q++) {
+      const o = q * 15, k1 = sc.pKind[q] === 1;
+      for (let j = 0; j < 6; j++) hp[o + j] = cone[q * 9 + 3 + j];
+      for (let j = 0; j < 9; j++) hp[o + 6 + j] = k1 ? beam[q * 9 + j] : (j % 3 === 2 ? 1 : 0);
+    }
+    sc.pImg = img; sc.hpP = hp; sc.hpPfor = sc.pOff;
+  }
+  if (sc.hpX === null || sc.hpXex !== mp.exMax) {
+    const nC = sc.nC, xc = [], xx = [];
+    for (let c = 0; c < nC; c++) {
+      if (sc.txCross[c] < 0) continue;
+      if (sc.seeOff[c] < 0) buildSeeList(sc, c);
+      for (let j = sc.seeOff[c], je = j + sc.seeLen[c]; j < je; j++) { xc.push(c); xx.push(sc.seeList[j]); }
+    }
+    const n = xc.length, ox = new Float64Array(n), oy = new Float64Array(n), kx = new Float64Array(n), ky = new Float64Array(n);
+    for (let q = 0; q < n; q++) { ox[q] = sc.cX[xc[q]]; oy[q] = sc.cY[xc[q]]; kx[q] = sc.cX[xx[q]]; ky[q] = sc.cY[xx[q]]; }
+    sc.xpC = Int32Array.from(xc); sc.xpX = Int32Array.from(xx); sc.hpX = conePlanes(n, ox, oy, kx, ky, mp.exMax); sc.hpXex = mp.exMax;
+  }
+  rowLists(sc, sc.pImg.length, sc.hpP, wy, bx, bw, gridW, 'cpOff', 'cpList', 15);
+  rowLists(sc, sc.xpC.length, sc.hpX, wy, bx, bw, gridW, 'cxOff', 'cxList');
+}
+function rowCandidates(sc, maxBounces, wy, bx, bw, gridW, mp) {
+  const key = sc.rowKey, ek = mp && mp.edge ? mp.exMax : 0;
+  if (key && key[0] === wy && key[1] === bx && key[2] === bw && key[3] === gridW && key[4] === maxBounces && key[5] === ek && (ek === 0 || (sc.pOff !== null && sc.pFreq === mp.lambda))) return;
+  sc.rowEdge = false;
+  if (ek > 0 && maxBounces >= 1) { edgeCandidates(sc, mp, wy, bx, bw, gridW); sc.rowEdge = true; }
   if (!sc.hp1) sc.hp1 = beamPlanes(sc, sc.n1, sc.i1x, sc.i1y, sc.i1w);
   rowLists(sc, sc.n1, sc.hp1, wy, bx, bw, gridW, 'c1off', 'c1list');
   if (maxBounces >= 2) {
     if (!sc.hp2) sc.hp2 = beamPlanes(sc, sc.n2, sc.i2x, sc.i2y, sc.i2w2);
     rowLists(sc, sc.n2, sc.hp2, wy, bx, bw, gridW, 'c2off', 'c2list');
   }
-  sc.rowKey = [wy, bx, bw, gridW, maxBounces];
+  sc.rowKey = [wy, bx, bw, gridW, maxBounces, ek];
 }
 // Path gain for cells i0 .. i1-1 (row by row, row 0 at the top) of a gridW x gridH
 // grid over the world rectangle (bx, by, bw, bh), written to out[o...]. The cell
 // centre arithmetic here is the single definition used by every pass and by the
 // workers.
+const FINE_GRID_CELLS = 1500, EDGE_LIST_MIN_COLS = 32;
 function computeGainCells(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, i0, i1, out, o) {
   if (maxBounces >= 2 && scene.i2x === null) buildSecondOrder(scene);
-  const cull = scene.n1 + (maxBounces >= 2 ? scene.n2 : 0) >= 12;
+  const cull = scene.n1 + (maxBounces >= 2 ? scene.n2 : 0) >= 12 || (mp.edge && scene.n1 >= 4);
+  // The direction tables (buildSectors, buildLegSectors) and the edge-term lists are
+  // built per scene and per row: on a coarse grid (a live frame rebuilds the scene
+  // every time) they cost more than they save, so they are left out there.
+  scene.fine = gridW * gridH >= FINE_GRID_CELLS;
+  const mpRow = gridW >= EDGE_LIST_MIN_COLS ? mp : null;
   try {
     let i = i0;
     while (i < i1) {
       const gy = (i / gridW) | 0, rowEnd = Math.min(i1, (gy + 1) * gridW);
       const wy = by + bh - (gy + 0.5) / gridH * bh;
-      if (cull) rowCandidates(scene, maxBounces, wy, bx, bw, gridW);
+      if (cull) rowCandidates(scene, maxBounces, wy, bx, bw, gridW, mpRow);
       for (let gx = i - gy * gridW; i < rowEnd; i++, gx++) {
         if (cull) scene.col = gx;
         out[o++] = computeGainAt(bx + (gx + 0.5) / gridW * bw, wy, maxBounces, scene, mp);
@@ -2491,6 +2776,7 @@ function tracePath(c, segs, kx, ky, ox, oy) {
   }
 }
 function buildOverlay() {
+  baseStamp++;
   ovMode = 'none'; ovSegs = null;
   const g = state.heatmapSignalGrid, b = state.heatmapWorldBounds, d = state.disp;
   if (!g || !b || (!d.contours && !d.coverage)) return;
@@ -2670,6 +2956,7 @@ function sameBounds(a, b) { return !!a && !!b && a.x === b.x && a.y === b.y && a
 // The caller sets state.heatmapGain afterwards when it has the path-gain grid.
 const dispTiming = {};   // last display-build cost per quality, for profiling
 function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
+  baseStamp++;
   if (quality === 'fill') { installFill(signalGrid, gridW, gridH, bounds); return; }
   state.heatmapSignalGrid = signalGrid;
   state.heatmapGridW = gridW;
@@ -2706,7 +2993,8 @@ function installFill(g, gw, gh, bounds) {
   }
   const cov = state.disp.coverage;
   paintValues(fillLayer, V, (cov && V !== g) ? g : null, cov && V === g, gw, gh, 45000, bounds, wallRects());
-  fill = { bounds };
+  // the Rx limit line, so the fill reads like the kept image next to it
+  fill = { bounds, gw, gh, cov: cov ? marchLevels(g, gw, gh, [state.disp.sens], Infinity)[0] : null };
 }
 
 function gainGridToDbm(gain, out, link_mW, i0, i1) {
@@ -2738,7 +3026,8 @@ function workerMain() {
     computeGainRows(job.scene, job.mp, job.maxBounces, job.bx, job.by, job.bw, job.bh, job.gridW, job.gridH, y0, y1, out, 0);
     const ms = performance.now() - t0;
     rowsPer = Math.max(1, Math.min(64, rowsPer * 4, Math.round((y1 - y0) * job.taskMs / Math.max(ms, 0.05))));
-    self.postMessage({ t: 'rows', gen: job.gen, y0, y1, ms, buf: out.buffer }, [out.buffer]);
+    if (!job.warm) self.postMessage({ t: 'rows', gen: job.gen, y0, y1, ms, sent: Date.now(), buf: out.buffer }, [out.buffer]);
+    else if (y >= end) { job = null; self.postMessage({ t: 'warmed' }); }       // warm-up: the results are not wanted
     kick();
   };
   // Between bands the worker lets its message queue run, so "stop" and "trim" get in
@@ -2763,7 +3052,7 @@ function modelSourceText() {
   const src = s.slice(a, b) + '\n' + s.slice(c, e) + '\n';
   return src.indexOf('function computeGainRows(') < 0 ? null : src;
 }
-const pool = { ok: false, proven: false, workers: [], url: null, watchdog: null, why: '', pings: {}, pingId: 0 };
+const pool = { ok: false, proven: false, workers: [], url: null, watchdog: null, why: '', pings: {}, pingId: 0, warmNext: 0, warmTimer: null };
 function poolInit() {
   try {
     if (/[?&#]rfworkers=0\b/.test(location.href)) { pool.why = 'disabled'; return; }
@@ -2795,6 +3084,7 @@ function poolFail(why) {
   if (had && cs && cs.mode === 'worker') { state.computeState = null; startHeatmapCompute(cs.quality); }
 }
 function poolStart(cs) {
+  pool.warmNext = pool.workers.length; clearTimeout(pool.warmTimer); pool.warmTimer = null;     // real work warms them up
   const b = cs.bounds, K = pool.workers.length, H = cs.gridH;
   for (let k = 0; k < K; k++) {
     const w = pool.workers[k];
@@ -2803,6 +3093,22 @@ function poolStart(cs) {
                            bx: b.x, by: b.y, bw: b.w, bh: b.h, gridW: cs.gridW, gridH: H, y0: w.next, y1: w.end, taskMs: TASK_MS });
   }
   if (!pool.proven && !pool.watchdog) pool.watchdog = setTimeout(() => { pool.watchdog = null; if (!pool.proven) poolFail('no answer'); }, 6000);
+}
+// A worker's first pass is several times slower than its later ones (its copy of the
+// model has yet to be compiled) and, with every worker in that state at once, can keep
+// the whole device busy for a second. So once the first final image is up, each worker
+// in turn runs a small pass on the scene that nobody waits for. A real pass takes over
+// at once (its job replaces the warm-up job) and ends the warm-up round for good.
+const WARM_CELLS = 160;                       // the warm-up grid is WARM_CELLS x WARM_CELLS, two bounces
+// A scene busy enough to take every kind of path: eight buildings, some turned, around a Tx at the origin
+const WARM_SCENE = [[-60, 40, 40, 30, 0], [30, -50, 35, 45, 0], [50, 30, 30, 35, 0], [-35, -70, 18, 12, 0.5], [-90, -20, 14, 22, 0],
+                    [10, 70, 20, 10, -0.3], [80, -10, 12, 16, 1.1], [-20, 25, 9, 9, 0.8]].map((b) => ({ x: b[0], y: b[1], w: b[2], h: b[3], angle: b[4] }));
+function poolWarm() {
+  pool.warmTimer = null;
+  if (!pool.ok || state.computeState || !state.scene || pool.warmNext >= pool.workers.length) return;
+  const w = pool.workers[pool.warmNext++];
+  w.worker.postMessage({ t: 'job', warm: true, gen: -1, scene: buildScene(WARM_SCENE, 0, 0, params), mp: modelParams, maxBounces: 2,
+                         bx: -110, by: -110, bw: 220, bh: 220, gridW: WARM_CELLS, gridH: WARM_CELLS, y0: 0, y1: WARM_CELLS, taskMs: TASK_MS });
 }
 function poolStop() {
   if (!pool.ok) return;
@@ -2822,6 +3128,7 @@ function poolMessage(w, m) {
   if (!pool.ok) return;
   if (!pool.proven) { pool.proven = true; clearTimeout(pool.watchdog); pool.watchdog = null; }
   if (m.t === 'pong') { const cb = pool.pings[m.id]; if (cb) cb(w.id, m.idle); return; }
+  if (m.t === 'warmed') { if (!state.computeState && pool.warmNext < pool.workers.length) pool.warmTimer = setTimeout(poolWarm, 50); return; }
   const cs = state.computeState;
   if (m.t !== 'rows' || !cs || cs.mode !== 'worker' || m.gen !== cs.gen) return;      // from a cancelled pass
   const t0 = performance.now();
@@ -2832,6 +3139,9 @@ function poolMessage(w, m) {
     cs.rowDone[y] = 1; cs.rowsDone++;
   }
   cs.workMs += m.ms;
+  // how long the result waited for this thread: a sign that the device has no time to spare
+  const lag = Date.now() - m.sent;
+  cs.lagMs = cs.lagMs < 0 ? lag : 0.5 * cs.lagMs + 0.5 * lag;
   if (m.y0 >= w.next && m.y1 <= w.end) w.next = m.y1;
   if (cs.rowsDone >= cs.gridH) finishPass(cs);
   else { if (w.next >= w.end) poolSteal(w, cs); maybePartial(cs); }
@@ -2852,6 +3162,28 @@ function passSliceDone(cs, t0) {
 }
 
 // ----- Passes -----
+// Where a pass runs. Workers pay for themselves on heavy scenes; a cheap pass is over
+// sooner in main-thread slices (no scene copies, no hand-over, code already warm). The
+// choice uses the cost per cell last measured on the main thread (live frames and
+// main-thread passes; worker timings are inflated by start-up and by sharing cores),
+// scaled for a change in the number of buildings. Before anything has been measured,
+// and for the cold first frame of the page, a rule of thumb stands in.
+const MAIN_PASS_MS = 250;                           // passes estimated below this run on the main thread
+const passCost = [null, null, null];                // [maxBounces] -> { us: microseconds per cell, nB, t }
+let passCostWarm = false;                           // the first pass has finished: timings are no longer cold-start ones
+function notePassCost(maxBounces, ms, cells) {
+  if (passCostWarm && cells >= 200 && ms > 0) passCost[maxBounces] = { us: ms * 1000 / cells, nB: state.buildings.length, t: performance.now() };
+}
+// Estimated main-thread time of a pass in ms
+function estimatePassMs(maxBounces, cells) {
+  const a = passCost[1], b = passCost[2];
+  let m = maxBounces >= 2 ? b : a, k = 1;
+  const o = maxBounces >= 2 ? a : b;
+  if (o && (!m || o.t > m.t)) { m = o; k = maxBounces >= 2 ? 1.25 : 0.8; }     // the other kind is fresher: convert
+  const n = state.buildings.length + 1;
+  if (!m) return 0.12 * Math.pow(n, 1.35) * (maxBounces >= 2 ? 1.25 : 1) * cells / 1000;     // about right for a desktop of 2020; phones of 2023 are faster
+  return m.us * k * Math.pow(n / (m.nB + 1), 1.5) * cells / 1000;
+}
 let passGen = 0;
 function cancelPass() {
   const cs = state.computeState;
@@ -2866,8 +3198,10 @@ function startHeatmapCompute(quality) {
   const cs = { quality, bounds, gridW, gridH, maxBounces: quality === 'draft' ? 1 : 2, gen: ++passGen, rev: modelRev,
                gain: new Float64Array(gridW * gridH), rowDone: new Uint8Array(gridH), rowShown: new Uint8Array(gridH), rowsDone: 0, nextRow: 0,
                currentCell: 0, totalCells: gridW * gridH, stride: 16,
-               mode: pool.ok ? 'worker' : 'main', t0: performance.now(), partialBusy: false, nextPartialAt: 0, partials: 0,
+               mode: 'main', estMs: 0, lagMs: -1, t0: performance.now(), partialBusy: false, nextPartialAt: 0, partials: 0, noPartial: false,
                mainMs: 0, workMs: 0, slices: 0, maxSlice: 0 };
+  cs.estMs = estimatePassMs(cs.maxBounces, cs.totalCells);
+  if (pool.ok && !(cs.estMs < MAIN_PASS_MS)) cs.mode = 'worker';
   state.computeState = cs;
   setStatus('computing');
   if (PERF) PERF.starts.push({ q: quality, t: cs.t0, mode: cs.mode });
@@ -2914,10 +3248,14 @@ function finishPass(cs) {
   installHeatmap(sig, cs.gridW, cs.gridH, cs.bounds, cs.quality);
   state.heatmapGain = cs.gain;
   state.heatmapDirty = false;
+  displayProbe = t0;                  // closed by the frame that draws this grid (see render)
+  partialPaintMs *= 0.8;
+  if (cs.mode === 'main') notePassCost(cs.maxBounces, cs.workMs, cs.totalCells);
+  passCostWarm = true;
   viewDirty = !viewInside(cs.bounds);        // the view moved on while the pass ran: fill around it
   const now = performance.now();
   if (PERF) PERF.passes.push({ q: cs.quality, mode: cs.mode, gridW: cs.gridW, gridH: cs.gridH, cells: cs.totalCells, wall: now - cs.t0,
-    cpu: cs.mainMs + (now - t0), work: cs.workMs, chunks: cs.slices, maxChunk: Math.max(cs.maxSlice, now - t0), install: now - t0, partials: cs.partials, tEnd: now });
+    cpu: cs.mainMs + (now - t0), work: cs.workMs, est: cs.estMs, chunks: cs.slices, maxChunk: Math.max(cs.maxSlice, now - t0), install: now - t0, partials: cs.partials, tEnd: now });
   if (cs.quality === 'draft') {
     // Workers: go straight on to the full pass. Main thread: leave a pause so input gets in first.
     if (pool.ok) startHeatmapCompute('full');
@@ -2925,7 +3263,8 @@ function finishPass(cs) {
   }
   setStatus(state.computeState ? 'computing' : 'ready');
   requestRender();
-  if (!state.computeState && !state.idleTimer && settleTimer === null && !gridServesView(cs.bounds, cs.gridH, 'full')) viewChanged();
+  if (!state.computeState && cs.quality === 'full' && pool.ok && pool.warmNext === 0 && !pool.warmTimer) pool.warmTimer = setTimeout(poolWarm, 400);
+  if (!state.computeState && !state.idleTimer && settleTimer === null && (!gridServesView(cs.bounds, cs.gridH, 'full') || (cs.quality === 'full' && needsRefine()))) viewChanged();
 }
 
 // Progressive display of a long full pass: now and then the rows finished so far
@@ -2934,13 +3273,30 @@ function finishPass(cs) {
 // rebuild and a repaint, so the next one waits several times as long as the last
 // one took from start to painted frame, and none is shown when the pass is
 // about to finish anyway.
-const PARTIAL_FIRST_MS = 400, PARTIAL_COST_FACTOR = 6;
+// A progressive install that took longer than PARTIAL_MAX_MS from start to painted frame
+// is the last one of its pass. The cost of putting a grid on screen is measured (for a
+// finished pass up to the end of the frame that draws it: displayCostMs; for a
+// progressive install up to the frame after, which includes the painting:
+// partialPaintMs, remembered and slowly forgotten), and a progressive one is shown only
+// if the pass still has PARTIAL_COST_FACTOR times that long to run.
+// None is shown either while worker results are waiting long for the page to pick them
+// up: then the device is saturated (typically the workers' very first pass) and a
+// display rebuild would take several times its usual time.
+const PARTIAL_FIRST_MS = 400, PARTIAL_COST_FACTOR = 6, PARTIAL_MAX_MS = 120, PARTIAL_MAX_LAG_MS = 30;
+let displayCostMs = 0, displayProbe = 0, partialPaintMs = 0;
+function notePartialPaint(t0, then) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const ms = performance.now() - t0;
+    partialPaintMs = Math.min(ms, 500);
+    then(ms);
+  }));
+}
 function maybePartial(cs) {
-  if (cs.quality !== 'full' || cs.partialBusy) return;
+  if (cs.quality !== 'full' || cs.partialBusy || cs.noPartial || cs.lagMs > PARTIAL_MAX_LAG_MS) return;
   const now = performance.now(), elapsed = now - cs.t0;
   if (elapsed < PARTIAL_FIRST_MS || now < cs.nextPartialAt || cs.rowsDone < 1) return;
   const remaining = elapsed * (cs.gridH - cs.rowsDone) / cs.rowsDone;
-  if (remaining < Math.max(300, 0.75 * (cs.nextPartialAt > 0 ? cs.nextPartialAt - cs.partialStart : PARTIAL_FIRST_MS))) return;
+  if (remaining < Math.max(300, PARTIAL_COST_FACTOR * Math.max(displayCostMs, partialPaintMs), 0.75 * (cs.nextPartialAt > 0 ? cs.nextPartialAt - cs.partialStart : PARTIAL_FIRST_MS))) return;
   partialInstall(cs);
 }
 function partialInstall(cs) {
@@ -2968,10 +3324,11 @@ function partialInstall(cs) {
   requestRender();
   // The cost that matters runs until the frame showing it has been painted
   cs.partialBusy = true; cs.partialStart = t0; cs.nextPartialAt = Infinity;
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const t = performance.now();
-    cs.partialBusy = false; cs.nextPartialAt = t + Math.max(PARTIAL_FIRST_MS, PARTIAL_COST_FACTOR * (t - t0));
-  }));
+  notePartialPaint(t0, (ms) => {
+    if (ms > PARTIAL_MAX_MS) cs.noPartial = true;
+    if (PERF && PERF.partialCosts) PERF.partialCosts.push(ms);
+    cs.partialBusy = false; cs.nextPartialAt = performance.now() + Math.max(PARTIAL_FIRST_MS, PARTIAL_COST_FACTOR * ms);
+  });
 }
 // Bilinear resampling (in dB) of grid P over rectangle pb onto a gw x gh grid over b
 function resampleGrid(P, pw, ph, pb, gw, gh, b) {
@@ -3043,7 +3400,7 @@ function scheduleCompute(quality) {
 // input settles, the normal draft -> full passes run.
 let liveCells = 3000, liveRequested = false, viewDirty = false, settleTimer = null;
 let resizePending = false;        // the canvas changed size: recompute once it has settled, whatever the kept image covers
-const LIVE_BUDGET_MS = 10, LIVE_MIN_CELLS = 900, LIVE_MAX_CELLS = 9000;
+const LIVE_BUDGET_MS = 10, LIVE_MIN_CELLS = 600, LIVE_MAX_CELLS = 9000;   // floor lowered from 900 when the model gained its edge terms: 20 buildings cost about 17 us per cell on a coarse grid
 // Two buffers per use, swapped every frame: the one on screen is never written to
 const liveBufs = { sig: [null, null], gain: [null, null], fill: [null, null], fillGain: [null, null] };
 function liveBuf(kind, n, Type, avoid) {
@@ -3084,6 +3441,7 @@ function coarseGrid(sigKind, gainKind, keep) {
     }
   }
   const dt = Math.max(0.05, performance.now() - t0);   // model time only: display work is not charged to the budget
+  if (!keep) notePassCost(1, dt * 0.6, done);          // a fine grid costs roughly 0.6 of this per cell (no scene rebuild, longer rows)
   gainGridToDbm(gain, grid, mp.link_mW, 0, n);
   // cells per frame the device can afford
   const target = LIVE_BUDGET_MS * Math.max(1, done) / dt;
@@ -3144,8 +3502,28 @@ function settleView() {
   clearTimeout(settleTimer); settleTimer = null;
   if (liveRequested || resizePending) { scheduleCompute('draft'); return; }
   if (state.computeState) { requestRender(); return; }        // a pass that still fits the view is on its way
-  if (viewSettled()) { fill = null; viewDirty = false; rebakeIfMoved(); setStatus('ready'); requestRender(); return; }
+  if (viewSettled()) {
+    fill = null; viewDirty = false; rebakeIfMoved();
+    if (needsRefine()) {
+      // The kept grid is shown magnified. It stays on screen; after a short rest a full
+      // pass at the resolution of a fresh one replaces it (any further input cancels it).
+      setStatus('computing');
+      clearTimeout(state.idleTimer);
+      state.idleTimer = setTimeout(() => {
+        state.idleTimer = null;
+        if (state.computeState || settleTimer !== null || liveRequested) return;
+        if (viewSettled() && needsRefine()) startHeatmapCompute('full'); else settleView();
+      }, REFINE_DELAY_MS);
+    } else setStatus('ready');
+    requestRender();
+    return;
+  }
   scheduleCompute('draft');
+}
+// The kept final grid is coarser on screen than a fresh full pass would be
+const REFINE_DELAY_MS = 350;
+function needsRefine() {
+  return (state.heatmapWorldBounds.h / state.heatmapGridH) * state.zoom > passCellPx('full') * 1.02;
 }
 // True while the picture is being moved: frames are drawn with cheaper image smoothing
 function interacting() { return !!pinch || !!(gesture && gesture.moved) || settleTimer !== null; }
@@ -3180,21 +3558,38 @@ function render() {
   measureOverlays(false);
   if (!state.scene) rebuildSceneCache();
   probeBd = state.probes.map((p) => signalBreakdownAt(p.x, p.y));     // cached while nothing changes
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#0a0a12';
-  ctx.fillRect(0, 0, viewW, viewH);
-  drawHeatmap();
-  drawGrid();
+  // A probe drag changes nothing below the buildings: the heatmap and the grid are
+  // painted once (and again only if they change), the rest goes on the lifted layer.
+  const lift = !!gesture && gesture.type === 'probe' && gesture.moved && !pinch;
+  const key = lift ? baseStamp + '|' + state.viewX + '|' + state.viewY + '|' + state.zoom + '|' + viewW + '|' + viewH + '|' + dpr + '|' + (fill ? 1 : 0) : '';
+  if (!lift || !lifted || key !== liftKey) {
+    ctx = mainCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0a0a12';
+    ctx.fillRect(0, 0, viewW, viewH);
+    drawHeatmap();
+    drawGrid();
+  }
+  if (lift) {
+    if (!lifted || overCanvas.width !== canvas.width || overCanvas.height !== canvas.height) { overCanvas.width = canvas.width; overCanvas.height = canvas.height; }
+    if (!lifted) { lifted = true; overCanvas.style.display = 'block'; }
+    liftKey = key;
+    ctx = overCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, viewW, viewH);
+  } else if (lifted) { lifted = false; liftKey = ''; overCanvas.style.display = 'none'; }
   drawBuildings();
   drawLinks();
   drawAntenna();
   drawProbes();
   drawGridLabels();
   drawEdgeChips();
+  ctx = mainCtx;
   updateScaleBar();
   updateReadout();
   updateUI();
   updateDodging();
+  if (displayProbe) { displayCostMs = Math.min(performance.now() - displayProbe, 500); displayProbe = 0; }
   if (PERF) PERF.renders.push({ t: tr0, dt: performance.now() - tr0 });
 }
 
@@ -3322,6 +3717,12 @@ function drawHeatmap() {
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, viewW, viewH); ctx.rect(sx1, sy1, sx2 - sx1, sy2 - sy1); ctx.clip('evenodd');
     ctx.drawImage(fillLayer.canvas, fx1, fy1, fx2 - fx1, fy2 - fy1);
+    if (fill.cov && fill.cov.length) {
+      ctx.lineCap = 'round';
+      tracePath(ctx, fill.cov, (fx2 - fx1) / fill.gw, (fy2 - fy1) / fill.gh, fx1, fy1);
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.stroke();
+    }
     ctx.restore();
   }
   ctx.drawImage(state.heatmapImage, sx1, sy1, sx2 - sx1, sy2 - sy1);
@@ -4646,6 +5047,7 @@ window._simView = {
   computeInfo: () => ({ mode: pool.ok ? 'worker' : 'main', workers: pool.workers.length, busy: state.computeState ? pool.workers.filter((w) => w.next < w.end).length : 0,
                         proven: pool.proven, why: pool.why, generation: passGen, modelRev, fill: !!fill, interacting: interacting() }),
   failWorkers: () => poolFail('test'), workersBusy: poolBusy,
+  fillOutline: () => (fill && fill.cov ? fill.cov.length / 4 : 0),      // segments of the Rx-limit line on the gesture fill
   passBounds: getPassBounds, viewSettled,
 };
 window._worldToScreen = worldToScreen;
