@@ -828,12 +828,13 @@ function drawChart() {
   }
   cCtx.fillText('ΔP (Pa)', zeroX, plotY + plotH + 27);
 
-  // Labels for negative = inward, positive = outward
+  // ΔP = P_inside - P_outside: negative (left) = inside below outside, inward;
+  // positive (right) = inside above outside, outward
   cCtx.font = fnt(8);
   cCtx.fillStyle = '#6090d0';
-  cCtx.fillText('In > Out', plotX + plotW * 0.22, plotY + plotH + 41);
+  cCtx.fillText('In < Out', plotX + plotW * 0.22, plotY + plotH + 41);
   cCtx.fillStyle = '#d06040';
-  cCtx.fillText('In < Out', plotX + plotW * 0.78, plotY + plotH + 41);
+  cCtx.fillText('In > Out', plotX + plotW * 0.78, plotY + plotH + 41);
 
   // Ground / Roof ΔP value labels (flipped to the other side of the point
   // when they would run off the edge of the chart)
