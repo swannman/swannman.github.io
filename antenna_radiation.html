@@ -540,6 +540,8 @@ html.mouse-ui .help-mouse { display: block; }
     <div class="param-note">In use: <span id="wallThickUse">-</span>. 0 means typical for the material. Used by the slab wall model and by the one-wall building type.</div>
     <label class="check-row"><input type="checkbox" id="edgePaths" data-param="edgePaths" checked> Reflections bent at corners</label>
     <label class="check-row"><input type="checkbox" id="innerReflections" data-param="innerReflections" checked> Reflections inside buildings</label>
+    <label class="check-row"><input type="checkbox" id="thirdOrder" data-param="thirdOrder"> Third reflection</label>
+    <div class="param-note">Adds rays that bounce off three walls, in the final pass only. Off by default. It matters between facing walls (street canyons, courtyards) and makes the final pass up to a quarter slower with 20 buildings.</div>
   </details>
 
   <details class="section sec-help collapsible">
@@ -792,7 +794,8 @@ function pointInConvexPoly(px, py, corners) {
 // Paths summed as power (incoherent, local mean):
 //   direct ray (with knife-edge loss when it grazes a corner)
 //   through-building ray (entry loss per wall crossed)
-//   wall reflections, 1st order always, 2nd order when maxBounces >= 2
+//   wall reflections, 1st order always, 2nd order when maxBounces >= 2, and with
+//     params.thirdOrder also 3rd order (then too only when maxBounces >= 2)
 //   reflected rays bent at a corner (reflection then diffraction and the reverse),
 //     which also carry the reflected field smoothly past the ends of a wall
 //   reflections off the inside faces of the building the Tx or the Rx is in
@@ -842,6 +845,7 @@ const DEFAULT_PARAMS = {
   wallThickness_m: 0,       // slab thickness; 0 means the default of the wall material (MATERIALS[..].thickness_m)
   edgePaths: true,          // reflected rays bent at corners and wall ends (reflection + diffraction)
   innerReflections: true,   // reflections off the inside faces of the building the Tx or the Rx is in
+  thirdOrder: false,        // three-bounce wall reflections in the full pass (never in the previews)
 };
 
 const MODEL_ASSUMPTIONS =
@@ -852,10 +856,10 @@ const MODEL_ASSUMPTIONS =
   'or the default height. Rays travel in straight lines in the plan, plus two vertical-plane ' +
   'terms: a ground reflection and diffraction over the roofs.\n' +
   'Paths included: the direct ray; rays that pass through buildings; reflections off walls (one ' +
-  'bounce in previews, up to two in the full pass), including the inside faces of the building ' +
+  'bounce in previews, two in the full pass, three if that option is on), including the inside faces of the building ' +
   'the transmitter or receiver is in; diffraction around building corners (one corner, or two ' +
-  'neighbouring corners of the same building); a reflection followed by a corner, or a corner ' +
-  'followed by a reflection; diffraction over rooftops.\n' +
+  'neighbouring corners of the same building); one or two reflections with one corner before, ' +
+  'between or after them; diffraction over rooftops.\n' +
   'Free space: Friis equation, distance clamped at wavelength / 2 pi so the value stays finite at ' +
   'the antenna.\n' +
   'Ground: two-ray model over medium dry ground (ITU-R P.2040) using the Tx and Rx heights. Beyond ' +
@@ -877,8 +881,9 @@ const MODEL_ASSUMPTIONS =
   'rooftops use the Bullington method.\n' +
   'Combining paths: powers are added, not field strengths, so there is no fast fading. Real ' +
   'signals at a fixed spot can swing 10 dB or more either side of the value shown.\n' +
-  'Known limits: at most two wall reflections; at most one corner combined with one reflection; ' +
-  'doubly reflected rays still end sharply at wall ends; a reflected ray bent at a corner is ' +
+  'Known limits: at most three wall reflections, and the third only in the full pass when the ' +
+  'option is on; at most one corner combined with reflections; rays reflected three times still ' +
+  'end sharply at the edge of their zone; a reflected ray bent at a corner is ' +
   'dropped once it is more than about 25 dB down; no scattering from rough surfaces, trees, ' +
   'vehicles or terrain; and values below ' + FLOOR_DBM + ' dBm are shown as ' + FLOOR_DBM + ' dBm.';
 
@@ -1029,7 +1034,7 @@ function compileParams(p) {
     floor_dBm: FLOOR_DBM,
     indoorLoss_dBpm: indoor, kIn: indoor * Math.LN10 / 10,     // power falls as exp(-kIn * metres indoors)
     wallModel: slab ? 'slab' : 'halfspace', wallThickness_m: thick, slabTransmission_dB: slabT > 0 ? -10 * Math.log10(slabT) : Infinity,
-    edge: p.edgePaths !== false, inner: p.innerReflections !== false,
+    edge: p.edgePaths !== false, inner: p.innerReflections !== false, third: p.thirdOrder === true,
     exLit: (V_LIT / 2) * (V_LIT / 2) * lambda,                 // excess path below which a grazing ray loses power
     exMax: (V_T2 / 2) * (V_T2 / 2) * lambda,                   // excess path beyond which an edge term of a reflected ray is dropped
     exNear: (V_T2 / 2) * (V_T2 / 2) * lambda,
@@ -1156,6 +1161,18 @@ function buildScene(buildings, antennaX, antennaY, params) {
     txB: -1,
     n1: 0, i1x: null, i1y: null, i1w: null,
     n2: 0, i2x: null, i2y: null, i2w1: null, i2w2: null, i2ax: null, i2ay: null,
+    // Everything for rays that reflect more than once, beyond the second-order images above
+    // (kept in an object of its own: the scene has many fields, and the one-bounce passes
+    // run measurably slower when it grows further):
+    hi: {
+      i2i: null, i2u0: null, i2u1: null,      // per second-order image: its first-order image, the part of wall 2 it lights (buildSecondBeams)
+      // third-order images (buildThirdOrder): image, its three walls, the first- and second-order images it comes from, lit part of wall 3
+      n3: 0, i3x: null, i3y: null, i3w1: null, i3w2: null, i3w3: null, i3ax: null, i3ay: null, i3bx: null, i3by: null, i3u0: null, i3u1: null,
+      // knife edges of the second-order images (buildEdgePairs2) and the images that are lit (scratch)
+      qOff: null, qImg: null, qK: null, qS: null, qC: null, qKind: null, qCos1: null, qCos2: null, qPre: null, qIn: null, qH: null, qK1: null, qFreq: 0, lit2Stamp: null,
+      // row lists for them (see rowCandidates): valid when rowEdge2 / row3 is set
+      rowEdge2: false, hpQ: null, hpQex: 0, cqOff: null, cqList: null, row3: false, hp3: null, c3off: null, c3list: null, cg0: null, cg1: null,
+    },
     // scratch for grid passes: reflection images that can reach each column of the
     // row being worked on (see rowCandidates). col < 0 means "consider every image".
     col: -1, rowKey: null, hp1: null, hp2: null, c1off: null, c1list: null, c2off: null, c2list: null, cg0: null, cg1: null,
@@ -1237,7 +1254,7 @@ function buildScene(buildings, antennaX, antennaY, params) {
 // Called by evalPoint the first time a scene is evaluated with maxBounces >= 2.
 function buildSecondOrder(sc) {
   const nC = sc.nC, i1x = sc.i1x, i1y = sc.i1y, i1w = sc.i1w;
-  const i2x = [], i2y = [], i2w1 = [], i2w2 = [], i2ax = [], i2ay = [];
+  const i2x = [], i2y = [], i2w1 = [], i2w2 = [], i2ax = [], i2ay = [], i2i = [];
   for (let i = 0; i < i1w.length; i++) {
     const w1 = i1w[i], b1 = w1 >> 2, o1 = w1 * 4;
     const w1n = (w1 & ~3) | ((w1 + 1) & 3);
@@ -1255,12 +1272,196 @@ function buildSecondOrder(sc) {
       if (tA <= GEOM_EPS && tB <= GEOM_EPS) continue;          // wall 2 is behind wall 1
       const dist = (i1x[i] - sc.eP[o2]) * nx + (i1y[i] - sc.eP[o2 + 1]) * ny;
       i2x.push(i1x[i] - 2 * dist * nx); i2y.push(i1y[i] - 2 * dist * ny);
-      i2w1.push(w1); i2w2.push(w2); i2ax.push(i1x[i]); i2ay.push(i1y[i]);
+      i2w1.push(w1); i2w2.push(w2); i2ax.push(i1x[i]); i2ay.push(i1y[i]); i2i.push(i);
     }
   }
   sc.n2 = i2w1.length; sc.i2x = Float64Array.from(i2x); sc.i2y = Float64Array.from(i2y);
   sc.i2w1 = Int32Array.from(i2w1); sc.i2w2 = Int32Array.from(i2w2);
-  sc.i2ax = Float64Array.from(i2ax); sc.i2ay = Float64Array.from(i2ay);
+  sc.i2ax = Float64Array.from(i2ax); sc.i2ay = Float64Array.from(i2ay); sc.hi.i2i = Int32Array.from(i2i);
+}
+
+// Part of wall w that a point source at (sx, sy) lights through the opening A-B (a wall
+// or part of one): the range [uLo, uHi] of positions along w, with a small margin, or
+// null when no ray from the source through the opening meets the front of w.
+function beamOnWall(sc, sx, sy, ax, ay, bx, by, w) {
+  const eP = sc.eP, o = w * 4, wx = eP[o], wy = eP[o + 1], nx = eP[o + 2], ny = eP[o + 3], len = sc.eLen[w];
+  const sd = (sx - wx) * nx + (sy - wy) * ny;               // the source must be in front of w
+  if (!(sd > 1e-9)) return null;
+  let t0 = 0, t1 = 1;                                       // the part of A-B that can be used, as Q = A + t (B - A)
+  for (let pass = 0; pass < 2; pass++) {
+    // pass 0: Q in front of w; pass 1: the ray source -> Q heads into the face of w
+    const fA = pass ? -((ax - sx) * nx + (ay - sy) * ny) - 1e-9 : (ax - wx) * nx + (ay - wy) * ny - 1e-9;
+    const fB = pass ? -((bx - sx) * nx + (by - sy) * ny) - 1e-9 : (bx - wx) * nx + (by - wy) * ny - 1e-9;
+    if (fA < 0 && fB < 0) return null;
+    if (fA >= 0 && fB >= 0) continue;
+    const t = fA / (fA - fB);
+    if (fA < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t;
+  }
+  if (!(t0 <= t1)) return null;
+  let lo = Infinity, hi = -Infinity;
+  for (let e = 0; e < 2; e++) {
+    const t = e ? t1 : t0, qx = ax + t * (bx - ax), qy = ay + t * (by - ay);
+    const den = -((qx - sx) * nx + (qy - sy) * ny);
+    if (!(den > 0)) return null;
+    const k = sd / den;
+    const u = (sy + k * (qy - sy) - wy) * nx - (sx + k * (qx - sx) - wx) * ny;
+    if (u < lo) lo = u;
+    if (u > hi) hi = u;
+  }
+  lo -= 1e-4; hi += 1e-4;
+  if (!(hi >= 0 && lo <= len)) return null;
+  return [lo > -1e-4 ? lo : -1e-4, hi < len + 1e-4 ? hi : len + 1e-4];
+}
+
+// The part of wall 2 that each second-order image can light (through wall 1), as a range
+// of positions along wall 2, or an empty range (u0 > u1) when there is none. The row
+// lists use it to narrow the beam of each image; no two-bounce ray leaves wall 2 outside it.
+function buildSecondBeams(sc) {
+  const n2 = sc.n2, u0 = new Float64Array(n2), u1 = new Float64Array(n2), cX = sc.cX, cY = sc.cY, m = 1e-4;
+  for (let j = 0; j < n2; j++) {
+    const w1 = sc.i2w1[j], w1n = (w1 & ~3) | ((w1 + 1) & 3), l1 = sc.eLen[w1], ex = (cX[w1n] - cX[w1]) / l1, ey = (cY[w1n] - cY[w1]) / l1;
+    const r = beamOnWall(sc, sc.i2ax[j], sc.i2ay[j], cX[w1] - m * ex, cY[w1] - m * ey, cX[w1n] + m * ex, cY[w1n] + m * ey, sc.i2w2[j]);
+    if (r === null) { u0[j] = 1; u1[j] = 0; } else { u0[j] = r[0]; u1[j] = r[1]; }
+  }
+  sc.hi.i2u0 = u0; sc.hi.i2u1 = u1;
+}
+
+// Third-order images: a second-order image mirrored in a wall w3 of another building
+// than wall 2, kept only when the beam Tx -> wall 1 -> wall 2 actually lights part of w3
+// (beamOnWall, applied twice). u0 .. u1 is that part of w3: no three-bounce ray leaves
+// w3 outside it. Built on first use.
+function buildThirdOrder(sc) {
+  if (sc.i2x === null) buildSecondOrder(sc);
+  const nC = sc.nC, eP = sc.eP, cX = sc.cX, cY = sc.cY;
+  const x3 = [], y3 = [], w1s = [], w2s = [], w3s = [], ax = [], ay = [], bx = [], by = [], u0 = [], u1 = [];
+  for (let j = 0; j < sc.n2; j++) {
+    const w1 = sc.i2w1[j], w2 = sc.i2w2[j], b2 = w2 >> 2;
+    const w1n = (w1 & ~3) | ((w1 + 1) & 3), o2 = w2 * 4;
+    const m = 1e-4, l1 = sc.eLen[w1], e1x = (cX[w1n] - cX[w1]) / l1, e1y = (cY[w1n] - cY[w1]) / l1;
+    // part of wall 2 lit by the first image through wall 1
+    const r2 = beamOnWall(sc, sc.i2ax[j], sc.i2ay[j], cX[w1] - m * e1x, cY[w1] - m * e1y, cX[w1n] + m * e1x, cY[w1n] + m * e1y, w2);
+    if (r2 === null) continue;
+    const e2x = -eP[o2 + 3], e2y = eP[o2 + 2];
+    const a2x = eP[o2] + r2[0] * e2x, a2y = eP[o2 + 1] + r2[0] * e2y, b2x = eP[o2] + r2[1] * e2x, b2y = eP[o2 + 1] + r2[1] * e2y;
+    const ix = sc.i2x[j], iy = sc.i2y[j];
+    for (let w3 = 0; w3 < nC; w3++) {
+      const b3 = w3 >> 2;
+      if (b3 === b2 || b3 === sc.txB || !sc.eClear[w3]) continue;
+      const r3 = beamOnWall(sc, ix, iy, a2x, a2y, b2x, b2y, w3);
+      if (r3 === null) continue;
+      const o3 = w3 * 4, nx = eP[o3 + 2], ny = eP[o3 + 3];
+      const dist = (ix - eP[o3]) * nx + (iy - eP[o3 + 1]) * ny;
+      x3.push(ix - 2 * dist * nx); y3.push(iy - 2 * dist * ny);
+      w1s.push(w1); w2s.push(w2); w3s.push(w3); ax.push(sc.i2ax[j]); ay.push(sc.i2ay[j]); bx.push(ix); by.push(iy); u0.push(r3[0]); u1.push(r3[1]);
+    }
+  }
+  sc.hi.n3 = w3s.length; sc.hi.i3x = Float64Array.from(x3); sc.hi.i3y = Float64Array.from(y3);
+  sc.hi.i3w1 = Int32Array.from(w1s); sc.hi.i3w2 = Int32Array.from(w2s); sc.hi.i3w3 = Int32Array.from(w3s);
+  sc.hi.i3ax = Float64Array.from(ax); sc.hi.i3ay = Float64Array.from(ay); sc.hi.i3bx = Float64Array.from(bx); sc.hi.i3by = Float64Array.from(by);
+  sc.hi.i3u0 = Float64Array.from(u0); sc.hi.i3u1 = Float64Array.from(u1);
+}
+
+// Can a ray that leaves K and bends by no more than the cut-off allows still pass
+// through wall w? K is a knife-edge point behind w at distance k0 from its plane, reached
+// after s metres along the unit direction (ux, uy). A receiver beyond w is at least k0
+// from K, and for a given bend the excess path only grows with that distance, so the
+// bend is at most dmax with cos(dmax) = ((s + k0 - exMax)^2 - s^2 - k0^2) / (2 s k0).
+// True when the directions from K to the wall come within dmax of (ux, uy).
+function bendReachesWall(sc, kx, ky, ux, uy, s, k0, w, exMax) {
+  if (!(s > 1e-9) || !(k0 > 1e-9)) return true;
+  const cs = ((s + k0 - exMax) * (s + k0 - exMax) - s * s - k0 * k0) / (2 * s * k0);
+  if (!(cs > -1) || s + k0 <= exMax) return true;
+  const dmax = Math.acos(cs > 1 ? 1 : cs) + 1e-3;
+  const wn = (w & ~3) | ((w + 1) & 3);
+  const a0 = Math.atan2(uy, ux);
+  let d1 = Math.atan2(sc.cY[w] - ky, sc.cX[w] - kx) - a0, d2 = Math.atan2(sc.cY[wn] - ky, sc.cX[wn] - kx) - a0;
+  while (d1 > Math.PI) d1 -= 2 * Math.PI; while (d1 < -Math.PI) d1 += 2 * Math.PI;
+  while (d2 > Math.PI) d2 -= 2 * Math.PI; while (d2 < -Math.PI) d2 += 2 * Math.PI;
+  if (d1 * d2 <= 0 && Math.abs(d1 - d2) < Math.PI) return true;          // the direction itself passes through the wall
+  return Math.min(Math.abs(d1), Math.abs(d2)) <= dmax;
+}
+
+// Knife edges for the second-order images (see evalPoint), the two-bounce counterpart of
+// buildEdgePairs. For image j (walls w1 then w2, images I1 and I2) a pair holds a point K
+// such that the bent ray I2 -> K -> receiver, unfolded, stands for:
+//   kind 0  Tx -> w1 -> w2 -> corner C -> Rx      K = C, seen by I2 through both walls
+//           (the ends of w2 are among them);
+//   kind 1  Tx -> w1 -> corner C -> w2 -> Rx      K = C mirrored in w2; C is one that I1
+//           sees through w1 (the ends of w1 are among them);
+//   kind 2  Tx -> corner C -> w1 -> w2 -> Rx      K = C mirrored in w1, then in w2; the Tx sees C.
+// Stored per pair: K, the unfolded distance I2 -> K, the corner, what is fixed about the
+// legs before the corner (specular points, cosines of incidence, walls crossed, metres
+// indoors) and, for kind 2, C mirrored in w1 only. Pairs whose bent ray could never pass
+// through w2 within the cut-off are left out (bendReachesWall).
+function buildEdgePairs2(sc, mp) {
+  if (sc.i2x === null) buildSecondOrder(sc);
+  if (sc.pOff === null || sc.pFreq !== mp.lambda) buildEdgePairs(sc, mp);
+  const n2 = sc.n2, nC = sc.nC, eP = sc.eP, cX = sc.cX, cY = sc.cY, ax = sc.ax, ay = sc.ay, exMax = mp.exMax, txBudget = sc.txB >= 0 ? 1 : 0;
+  const off = new Int32Array(n2 + 1), K = [], S = [], C = [], kind = [], cs1 = [], cs2 = [], pre = [], pin = [], H = [], K1 = [];
+  for (let j = 0; j < n2; j++) {
+    off[j] = C.length;
+    const w1 = sc.i2w1[j], w2 = sc.i2w2[j], o1 = w1 * 4, o2 = w2 * 4, b2 = w2 >> 2, i = sc.hi.i2i[j];
+    const n1x = eP[o1 + 2], n1y = eP[o1 + 3], n2x = eP[o2 + 2], n2y = eP[o2 + 3];
+    const w2n = (w2 & ~3) | ((w2 + 1) & 3);
+    const jx = sc.i2ax[j], jy = sc.i2ay[j], ix = sc.i2x[j], iy = sc.i2y[j];
+    if (!((jx - eP[o2]) * n2x + (jy - eP[o2 + 1]) * n2y > 1e-9)) continue;       // I1 behind w2: no two-bounce ray at all
+    // kind 0
+    for (let c = 0; c < nC; c++) {
+      const b = c >> 2;
+      if (!sc.cOK[c] || b === sc.txB) continue;
+      const x = cX[c], y = cY[c], isEnd = c === w2 || c === w2n;
+      const sd = (x - eP[o2]) * n2x + (y - eP[o2 + 1]) * n2y;
+      if (!isEnd && (b === b2 || sd <= 1e-6)) continue;
+      const rx = x - ix, ry = y - iy, s = Math.sqrt(rx * rx + ry * ry), den2 = rx * n2x + ry * n2y;
+      if (s < 1e-9 || den2 <= 1e-12) continue;
+      let h2x = x, h2y = y;
+      if (!isEnd) {
+        const t2 = ((eP[o2] - ix) * n2x + (eP[o2 + 1] - iy) * n2y) / den2;
+        if (t2 <= 1e-9 || t2 >= 1) continue;
+        h2x = ix + t2 * rx; h2y = iy + t2 * ry;
+        const u2 = (h2y - eP[o2 + 1]) * n2x - (h2x - eP[o2]) * n2y;
+        if (u2 < -1e-6 || u2 > sc.eLen[w2] + 1e-6) continue;
+      }
+      const qx = h2x - jx, qy = h2y - jy, ql = Math.sqrt(qx * qx + qy * qy), den1 = qx * n1x + qy * n1y;
+      if (den1 <= 1e-12) continue;
+      const t1 = ((eP[o1] - jx) * n1x + (eP[o1 + 1] - jy) * n1y) / den1;
+      if (t1 <= 1e-9 || t1 >= 1) continue;
+      const h1x = jx + t1 * qx, h1y = jy + t1 * qy, u1 = (h1y - eP[o1 + 1]) * n1x - (h1x - eP[o1]) * n1y;
+      if (u1 < -1e-6 || u1 > sc.eLen[w1] + 1e-6) continue;
+      const c1 = segCross(sc, ax, ay, h1x, h1y, txBudget), l1 = _inLen;
+      if (c1 < 0 || segCross(sc, h1x, h1y, h2x, h2y, 0) < 0) continue;
+      if (!isEnd && segCross(sc, h2x, h2y, x, y, 0) < 0) continue;
+      K.push(x, y); S.push(s); C.push(c); kind.push(0); cs1.push(den1 / ql); cs2.push(den2 / s); pre.push(c1); pin.push(l1); H.push(h1x, h1y, h2x, h2y); K1.push(0, 0);
+    }
+    // kinds 1 and 2: the first-order pairs of the image of w1, carried through w2
+    for (let q = sc.pOff[i], qe = sc.pOff[i + 1]; q < qe; q++) {
+      const c = sc.pC[q], b = c >> 2;
+      if (b === b2) continue;
+      if (sc.pKind[q] === 0) {
+        const x = cX[c], y = cY[c], sd = (x - eP[o2]) * n2x + (y - eP[o2 + 1]) * n2y;
+        if (sd <= 1e-6) continue;                                                // the corner must face w2
+        const kx = x - 2 * sd * n2x, ky = y - 2 * sd * n2y, s = sc.pS[q];
+        if (!bendReachesWall(sc, kx, ky, (kx - ix) / s, (ky - iy) / s, s, sd, w2, exMax)) continue;
+        K.push(kx, ky); S.push(s); C.push(c); kind.push(1); cs1.push(sc.pCos[q]); cs2.push(0); pre.push(sc.pPre[q]); pin.push(sc.pIn[q]); H.push(sc.pHx[q], sc.pHy[q], 0, 0); K1.push(0, 0);
+      } else {
+        const k1x = sc.pKx[q], k1y = sc.pKy[q], sd = (k1x - eP[o2]) * n2x + (k1y - eP[o2 + 1]) * n2y;
+        if (sd <= 1e-6) continue;                                                // the mirrored corner must be in front of w2
+        const kx = k1x - 2 * sd * n2x, ky = k1y - 2 * sd * n2y, s = sc.pS[q];
+        if (!bendReachesWall(sc, kx, ky, (kx - ix) / s, (ky - iy) / s, s, sd, w2, exMax)) continue;
+        // the ray from the mirrored corner must be able to pass through w1 and land on w2
+        const w1n = (w1 & ~3) | ((w1 + 1) & 3);
+        if (beamOnWall(sc, k1x, k1y, cX[w1], cY[w1], cX[w1n], cY[w1n], w2) === null) continue;
+        K.push(kx, ky); S.push(s); C.push(c); kind.push(2); cs1.push(0); cs2.push(0); pre.push(sc.pPre[q]); pin.push(sc.pIn[q]); H.push(0, 0, 0, 0); K1.push(k1x, k1y);
+      }
+    }
+  }
+  off[n2] = C.length;
+  const nP = C.length, img = new Int32Array(nP);
+  for (let j = 0; j < n2; j++) for (let q = off[j]; q < off[j + 1]; q++) img[q] = j;
+  sc.hi.qOff = off; sc.hi.qImg = img; sc.hi.qK = Float64Array.from(K); sc.hi.qS = Float64Array.from(S); sc.hi.qC = Int32Array.from(C); sc.hi.qKind = Uint8Array.from(kind);
+  sc.hi.qCos1 = Float64Array.from(cs1); sc.hi.qCos2 = Float64Array.from(cs2); sc.hi.qPre = Int8Array.from(pre); sc.hi.qIn = Float64Array.from(pin);
+  sc.hi.qH = Float64Array.from(H); sc.hi.qK1 = Float64Array.from(K1); sc.hi.qFreq = mp.lambda; sc.hi.hpQ = null;
+  sc.hi.lit2Stamp = new Int32Array(n2);
 }
 
 // Corners that each first-order wall image can act through (see evalPoint):
@@ -1603,6 +1804,114 @@ function edgePairGain(sc, mp, q, w, px, py, kx, ky, k2, rd, bRx, rxB, kIn, rec) 
     rec.push(sc.pKind[q] === 0
       ? { type: 'reflected-diffracted', component: 'reflected', gain: g, v, points: (hx === cX[c] && hy === cY[c]) ? [[ax, ay], [hx, hy], [px, py]] : [[ax, ay], [hx, hy], [cX[c], cY[c]], [px, py]] }
       : { type: 'diffracted-reflected', component: 'reflected', gain: g, v, points: [[ax, ay], [cX[c], cY[c]], [hx, hy], [px, py]] });
+  }
+  return g;
+}
+
+// legMinExcess() for one leg of a longer ray: `pre` metres of the (unfolded) ray come
+// before (x1, y1) and `post` after (x2, y2), and the excess path is that of the whole ray.
+function legMinExcessU(sc, x1, y1, x2, y2, lim, pre, post) {
+  const dx = x2 - x1, dy = y2 - y1, L = Math.sqrt(dx * dx + dy * dy);
+  if (L < 1e-6) return lim;
+  const inv = 1 / L, cX = sc.cX, cY = sc.cY, dRx = sc.dRx, tot = pre + L + post;
+  let best = lim;
+  // a building whose box stays further from the line of the leg than any corner that could pass is skipped as a whole
+  const bc = sc.bctr, reach = Math.sqrt(lim * (tot + 0.5 * lim) * 0.5) * 1.000001 + 1e-9;
+  const ux = dx * inv, uy = dy * inv, aux = ux < 0 ? -ux : ux, auy = uy < 0 ? -uy : uy;
+  for (let c = 0, nC = sc.nC; c < nC; c++) {
+    if ((c & 3) === 0) {
+      const off = ux * (bc[c + 1] - y1) - uy * (bc[c] - x1);
+      if ((off < 0 ? -off : off) > aux * bc[c + 3] + auy * bc[c + 2] + reach) { c += 3; continue; }
+    }
+    if (dRx[c] < 0) continue;
+    const vx = cX[c] - x1, vy = cY[c] - y1;
+    const s = (vx * dx + vy * dy) * inv;
+    if (s <= 0 || s >= L) continue;
+    const q = (vx * dy - vy * dx) * inv;
+    if (q * q >= best * (tot + 0.5 * best) * 0.5) continue; // then even midway along the ray the excess is not below best
+    const a = pre + s, b = tot - a;
+    const ex = Math.sqrt(a * a + q * q) + Math.sqrt(b * b + q * q) - tot;
+    if (ex < best) best = ex;
+  }
+  return best;
+}
+
+// One doubly reflected ray bent at an edge (pair q of second-order image j; see
+// buildEdgePairs2), once the pair has passed the distance test. kx, ky: receiver minus
+// the pair's point K, k2 its square; rd: distance image -> receiver. Returns the path
+// gain, or -1 for no path. soFar: the path gain summed before this pair.
+const NEGLIGIBLE2 = 1e-3;             // a bent double reflection that cannot add more than this fraction is not followed up
+function edgePair2Gain(sc, mp, q, j, px, py, kx, ky, k2, rd, bRx, rxB, kIn, rec, soFar) {
+  const c = sc.hi.qC[q];
+  if (sc.dRx[c] < 0) return -1;
+  const kd = Math.sqrt(k2), s = sc.hi.qS[q];
+  const v = vFromExcess(mp, s + kd - rd);
+  if (v >= V_T2) return -1;
+  // top: what the ray would carry with nothing in the way; times the wall reflectances it
+  // is the most this pair can add, and a pair that cannot add NEGLIGIBLE2 of what is
+  // already summed is dropped before the (dearer) tests for obstructions
+  const top = pathGain(mp, s + kd) * knifeEdgeFactor(v) * edgeTaper(v), least = NEGLIGIBLE2 * soFar;
+  const eP = sc.eP, cX = sc.cX, cY = sc.cY, kind = sc.hi.qKind[q], q4 = q * 4;
+  const w2 = sc.i2w2[j], o2 = w2 * 4, n2x = eP[o2 + 2], n2y = eP[o2 + 3];
+  let g, h1x = sc.hi.qH[q4], h1y = sc.hi.qH[q4 + 1], h2x = sc.hi.qH[q4 + 2], h2y = sc.hi.qH[q4 + 3];
+  if (kind === 0) {
+    g = wallReflectance(mp, sc.hi.qCos1[q]) * wallReflectance(mp, sc.hi.qCos2[q]);
+    if (top * g <= least) return -1;
+    const rc = rxCrossAt(sc, c, px, py, bRx);
+    if (rc < 0) return -1;
+    g *= mp.leTab[sc.hi.qPre[q] + rc] * grazeFactor(mp, rxLegExcess(sc, c, mp, px, py));
+    if (kIn > 0) g *= Math.exp(-kIn * (sc.hi.qIn[q] + sc.rxIn[c]));
+  } else {
+    if ((w2 >> 2) === rxB) return -1;
+    const Kx = sc.hi.qK[q * 2], Ky = sc.hi.qK[q * 2 + 1];
+    const den2 = kx * n2x + ky * n2y;
+    if (den2 <= 1e-12) return -1;
+    const t2 = ((eP[o2] - Kx) * n2x + (eP[o2 + 1] - Ky) * n2y) / den2;
+    if (t2 <= 1e-9 || t2 >= 1) return -1;
+    h2x = Kx + t2 * kx; h2y = Ky + t2 * ky;
+    const u2 = (h2y - eP[o2 + 1]) * n2x - (h2x - eP[o2]) * n2y;
+    if (u2 < -1e-6 || u2 > sc.eLen[w2] + 1e-6) return -1;
+    const r2 = wallReflectance(mp, den2 / kd);
+    let r1, lim = mp.exLit;
+    if (kind === 1) {
+      r1 = wallReflectance(mp, sc.hi.qCos1[q]);
+      if (top * r1 * r2 <= least) return -1;
+      if (segCross(sc, cX[c], cY[c], h2x, h2y, 0) < 0) return -1;
+      lim = legMinExcess(sc, cX[c], cY[c], h2x, h2y, lim);
+    } else {
+      const w1 = sc.i2w1[j], o1 = w1 * 4, n1x = eP[o1 + 2], n1y = eP[o1 + 3];
+      const jx = sc.hi.qK1[q * 2], jy = sc.hi.qK1[q * 2 + 1];            // the corner mirrored in wall 1
+      const qx = h2x - jx, qy = h2y - jy;
+      const den1 = qx * n1x + qy * n1y;
+      if (den1 <= 1e-12) return -1;
+      const t1 = ((eP[o1] - jx) * n1x + (eP[o1 + 1] - jy) * n1y) / den1;
+      if (t1 <= 1e-9 || t1 >= 1) return -1;
+      h1x = jx + t1 * qx; h1y = jy + t1 * qy;
+      const u1 = (h1y - eP[o1 + 1]) * n1x - (h1x - eP[o1]) * n1y;
+      if (u1 < -1e-6 || u1 > sc.eLen[w1] + 1e-6) return -1;
+      r1 = wallReflectance(mp, den1 / Math.sqrt(qx * qx + qy * qy));
+      if (top * r1 * r2 <= least) return -1;
+      if (segCross(sc, cX[c], cY[c], h1x, h1y, 0) < 0) return -1;
+      if (segCross(sc, h1x, h1y, h2x, h2y, 0) < 0) return -1;
+      lim = legMinExcess(sc, h1x, h1y, h2x, h2y, legMinExcess(sc, cX[c], cY[c], h1x, h1y, lim));
+    }
+    const c3 = segCross(sc, h2x, h2y, px, py, bRx);
+    if (c3 < 0) return -1;
+    g = r1 * r2 * mp.leTab[sc.hi.qPre[q] + c3];
+    if (kIn > 0) g *= Math.exp(-kIn * (sc.hi.qIn[q] + _inLen));
+    g *= grazeFactor(mp, legMinExcess(sc, h2x, h2y, px, py, lim));
+  }
+  g *= top;
+  if (rec) {
+    const T = [sc.ax, sc.ay], P = [px, py], Cn = [cX[c], cY[c]], H1 = [h1x, h1y], H2 = [h2x, h2y];
+    if (kind === 0) {
+      const end = h2x === Cn[0] && h2y === Cn[1];
+      rec.push({ type: 'reflected-diffracted', component: 'reflected', gain: g, v, order: 2, points: end ? [T, H1, Cn, P] : [T, H1, H2, Cn, P], marks: end ? ['spec', 'corner'] : ['spec', 'spec', 'corner'] });
+    } else if (kind === 1) {
+      const end = h1x === Cn[0] && h1y === Cn[1];
+      rec.push(end ? { type: 'diffracted-reflected', component: 'reflected', gain: g, v, order: 2, points: [T, Cn, H2, P], marks: ['corner', 'spec'] }
+                   : { type: 'reflected-diffracted-reflected', component: 'reflected', gain: g, v, order: 2, points: [T, H1, Cn, H2, P], marks: ['spec', 'corner', 'spec'] });
+    } else rec.push({ type: 'diffracted-reflected', component: 'reflected', gain: g, v, order: 2, points: [T, Cn, H1, H2, P], marks: ['corner', 'spec', 'spec'] });
   }
   return g;
 }
@@ -1997,60 +2306,211 @@ function evalPoint(px, py, maxBounces, sc, mp, out, rec) {
       }
     }
   }
+  // ---- second-order (and optional third-order) wall reflections
+  if (maxBounces >= 2) refl = reflectAgain(px, py, sc, mp, out, rec, rxB, bTx, bRx, kIn, stamp, refl);
+  out[C_REFLECTED] = refl;
+  return d;
+}
+
+// The part of evalPoint() for rays that reflect more than once (kept apart so that the
+// one-bounce passes do not carry it). refl: the reflected path gain summed so far; the
+// new total is returned. The other arguments are evalPoint's own values.
+function reflectAgain(px, py, sc, mp, out, rec, rxB, bTx, bRx, kIn, stamp, refl) {
+  const ax = sc.ax, ay = sc.ay, eP = sc.eP, ht = mp.ht, hr = mp.hr, edge = mp.edge;
   // ---- second-order wall reflections
-  if (maxBounces >= 2) {
-    if (sc.i2x === null) buildSecondOrder(sc);
-    const i2x = sc.i2x, i2y = sc.i2y, i2w1 = sc.i2w1, i2w2 = sc.i2w2, i2ax = sc.i2ax, i2ay = sc.i2ay;
-    let k = 0, kEnd = sc.n2, list = null;
-    if (sc.col >= 0) { list = sc.c2list; k = sc.c2off[sc.col]; kEnd = sc.c2off[sc.col + 1]; }
-    for (; k < kEnd; k++) {
-      const i = list === null ? k : list[k];
-      const w2 = i2w2[i];
-      if ((w2 >> 2) === rxB) continue;
-      const o2 = w2 * 4, n2x = eP[o2 + 2], n2y = eP[o2 + 3];
-      const ix = i2x[i], iy = i2y[i];
+  {
+  if (sc.i2x === null) buildSecondOrder(sc);
+  const i2x = sc.i2x, i2y = sc.i2y, i2w1 = sc.i2w1, i2w2 = sc.i2w2, i2ax = sc.i2ax, i2ay = sc.i2ay;
+  if (edge && (sc.hi.qOff === null || sc.hi.qFreq !== mp.lambda)) buildEdgePairs2(sc, mp);
+  const lit2 = sc.hi.lit2Stamp;
+  let k = 0, kEnd = sc.n2, list = null;
+  if (sc.col >= 0) { list = sc.c2list; k = sc.c2off[sc.col]; kEnd = sc.c2off[sc.col + 1]; }
+  for (; k < kEnd; k++) {
+    const i = list === null ? k : list[k];
+    const w2 = i2w2[i];
+    if ((w2 >> 2) === rxB) continue;
+    const o2 = w2 * 4, n2x = eP[o2 + 2], n2y = eP[o2 + 3];
+    const ix = i2x[i], iy = i2y[i];
+    const rx = px - ix, ry = py - iy;
+    const den2 = rx * n2x + ry * n2y;
+    if (den2 <= 1e-12) continue;
+    const t2 = ((eP[o2] - ix) * n2x + (eP[o2 + 1] - iy) * n2y) / den2;
+    if (t2 <= 1e-9 || t2 >= 1) continue;
+    const h2x = ix + t2 * rx, h2y = iy + t2 * ry;      // second specular point
+    const u2 = (h2y - eP[o2 + 1]) * n2x - (h2x - eP[o2]) * n2y;
+    if (u2 < -1e-6 || u2 > sc.eLen[w2] + 1e-6) continue;
+    const w1 = i2w1[i], o1 = w1 * 4, n1x = eP[o1 + 2], n1y = eP[o1 + 3];
+    const jx = i2ax[i], jy = i2ay[i];                  // first-order image
+    const qx = h2x - jx, qy = h2y - jy;
+    const den1 = qx * n1x + qy * n1y;
+    if (den1 <= 1e-12) continue;
+    const t1 = ((eP[o1] - jx) * n1x + (eP[o1 + 1] - jy) * n1y) / den1;
+    if (t1 <= 1e-9 || t1 >= 1) continue;
+    const h1x = jx + t1 * qx, h1y = jy + t1 * qy;      // first specular point
+    const u1 = (h1y - eP[o1 + 1]) * n1x - (h1x - eP[o1]) * n1y;
+    if (u1 < -1e-6 || u1 > sc.eLen[w1] + 1e-6) continue;
+    const c1 = segCross(sc, ax, ay, h1x, h1y, bTx);
+    if (c1 < 0) continue;
+    let li = _inLen;
+    if (segCross(sc, h1x, h1y, h2x, h2y, 0) < 0) continue;
+    const c3 = segCross(sc, h2x, h2y, px, py, bRx);
+    if (c3 < 0) continue;
+    li += _inLen;
+    const rd = Math.sqrt(rx * rx + ry * ry);
+    const ql = Math.sqrt(qx * qx + qy * qy);
+    let g = pathGain(mp, rd) * wallReflectance(mp, den2 / rd)
+          * wallReflectance(mp, den1 / ql) * mp.leTab[c1 + c3];
+    if (kIn > 0 && li > 0) g *= Math.exp(-kIn * li);
+    // the tops of the two walls as knife edges (see the first-order loop)
+    const zmax = ht > hr ? ht : hr, clr1 = sc.bH[w1 >> 2] - zmax, clr2 = sc.bH[w2 >> 2] - zmax;
+    if (clr1 * clr1 < mp.exLit * rd || clr1 < 0) { const a = t1 * ql; g *= wallTopFactor(mp, sc.bH[w1 >> 2], a, rd - a, rd); }
+    if (clr2 * clr2 < mp.exLit * rd || clr2 < 0) g *= wallTopFactor(mp, sc.bH[w2 >> 2], t2 * rd, (1 - t2) * rd, rd);
+    if (edge) {
+      // the ray grazes a wall end or another corner on one of its three legs: the same
+      // loss as for the direct ray, from the excess path of the unfolded ray (the knife
+      // edges of this image, see buildEdgePairs2)
+      lit2[i] = stamp;
+      let best = mp.exLit;
+      for (let q = sc.hi.qOff[i], qe = sc.hi.qOff[i + 1]; q < qe; q++) {
+        const m = rd + best - sc.hi.qS[q];
+        if (m <= 0) continue;
+        const kx = px - sc.hi.qK[q * 2], ky = py - sc.hi.qK[q * 2 + 1], kk = kx * kx + ky * ky;
+        if (kk >= m * m) continue;
+        best = sc.hi.qS[q] + Math.sqrt(kk) - rd;
+      }
+      if (best < mp.exLit) g *= knifeEdgeFactor(-vFromExcess(mp, best));
+    }
+    refl += g;
+    if (rec) rec.push({ type: 'reflected', component: 'reflected', gain: g, order: 2, points: [[ax, ay], [h1x, h1y], [h2x, h2y], [px, py]] });
+  }
+
+  // ---- doubly reflected rays bent at an edge: the shadow side of the loop above.
+  // For every second-order image that does NOT reach the receiver as a plain double
+  // reflection, its knife-edge points (buildEdgePairs2) carry the field on, exactly
+  // as for single reflections: excess path s + |K Rx| - |I2 Rx|, dropped at v = V_T2.
+  if (edge) {
+    const exMax = mp.exMax, qS = sc.hi.qS, qK = sc.hi.qK, qImg = sc.hi.qImg;
+    const sum0 = out[C_DIRECT] + out[C_THROUGH] + out[C_DIFFRACTED] + out[C_ROOFTOP];
+    if (sc.col >= 0 && sc.hi.rowEdge2) {
+      // grid pass: only the pairs whose zone reaches this column (same pairs, same order)
+      const pl = sc.hi.cqList;
+      let cj = -1, skip = true, rd = 0;
+      for (let k2i = sc.hi.cqOff[sc.col], ke = sc.hi.cqOff[sc.col + 1]; k2i < ke; k2i++) {
+        const q = pl[k2i], j = qImg[q];
+        if (j !== cj) {
+          cj = j; skip = lit2[j] === stamp;
+          if (skip) continue;
+          const rx = px - i2x[j], ry = py - i2y[j];
+          rd = Math.sqrt(rx * rx + ry * ry);
+        } else if (skip) continue;
+        const m = rd + exMax - qS[q];
+        if (m <= 0) continue;
+        const kx = px - qK[q * 2], ky = py - qK[q * 2 + 1], kk = kx * kx + ky * ky;
+        if (kk >= m * m) continue;
+        const g = edgePair2Gain(sc, mp, q, j, px, py, kx, ky, kk, rd, bRx, rxB, kIn, rec, sum0 + refl);
+        if (g >= 0) refl += g;
+      }
+    } else {
+      // point function (and coarse grids): every pair of every image that is not lit.
+      // Culling bound for a row list: a pair can only pass the test below inside the
+      // cone from I2 about K with cos(half angle) = 1 - exMax / qS (conePlanes), and
+      // kinds 1 and 2 also need the receiver in the beam from K through wall 2 (beamPlanes).
+      const qOff = sc.hi.qOff;
+      for (let j = 0, n2 = sc.n2; j < n2; j++) {
+        const q0 = qOff[j], q1 = qOff[j + 1];
+        if (q0 === q1 || lit2[j] === stamp) continue;
+        const rx = px - i2x[j], ry = py - i2y[j];
+        const rd = Math.sqrt(rx * rx + ry * ry);
+        for (let q = q0; q < q1; q++) {
+          const m = rd + exMax - qS[q];
+          if (m <= 0) continue;
+          const kx = px - qK[q * 2], ky = py - qK[q * 2 + 1], kk = kx * kx + ky * ky;
+          if (kk >= m * m) continue;
+          const g = edgePair2Gain(sc, mp, q, j, px, py, kx, ky, kk, rd, bRx, rxB, kIn, rec, sum0 + refl);
+          if (g >= 0) refl += g;
+        }
+      }
+    }
+  }
+
+  // ---- third-order wall reflections (optional, full pass only): image method as above,
+  // one more wall. No shadow-side continuation: the ray fades to a quarter of its power
+  // towards the edge of its zone (grazing loss on each of the four legs) and stops there.
+  if (mp.third) {
+    if (sc.hi.i3x === null) buildThirdOrder(sc);
+    const i3x = sc.hi.i3x, i3y = sc.hi.i3y, i3w1 = sc.hi.i3w1, i3w2 = sc.hi.i3w2, i3w3 = sc.hi.i3w3;
+    let k3 = 0, k3End = sc.hi.n3, list3 = null;
+    if (sc.col >= 0 && sc.hi.row3) { list3 = sc.hi.c3list; k3 = sc.hi.c3off[sc.col]; k3End = sc.hi.c3off[sc.col + 1]; }
+    for (; k3 < k3End; k3++) {
+      const i = list3 === null ? k3 : list3[k3];
+      const w3 = i3w3[i];
+      if ((w3 >> 2) === rxB) continue;
+      const o3 = w3 * 4, n3x = eP[o3 + 2], n3y = eP[o3 + 3];
+      const ix = i3x[i], iy = i3y[i];
       const rx = px - ix, ry = py - iy;
-      const den2 = rx * n2x + ry * n2y;
+      const den3 = rx * n3x + ry * n3y;
+      if (den3 <= 1e-12) continue;
+      const t3 = ((eP[o3] - ix) * n3x + (eP[o3 + 1] - iy) * n3y) / den3;
+      if (t3 <= 1e-9 || t3 >= 1) continue;
+      const h3x = ix + t3 * rx, h3y = iy + t3 * ry;    // third specular point
+      const u3 = (h3y - eP[o3 + 1]) * n3x - (h3x - eP[o3]) * n3y;
+      if (u3 < -1e-6 || u3 > sc.eLen[w3] + 1e-6) continue;
+      const w2 = i3w2[i], o2 = w2 * 4, n2x = eP[o2 + 2], n2y = eP[o2 + 3];
+      const bx2 = sc.hi.i3bx[i], by2 = sc.hi.i3by[i];        // second-order image
+      const px2 = h3x - bx2, py2 = h3y - by2;
+      const den2 = px2 * n2x + py2 * n2y;
       if (den2 <= 1e-12) continue;
-      const t2 = ((eP[o2] - ix) * n2x + (eP[o2 + 1] - iy) * n2y) / den2;
+      const t2 = ((eP[o2] - bx2) * n2x + (eP[o2 + 1] - by2) * n2y) / den2;
       if (t2 <= 1e-9 || t2 >= 1) continue;
-      const h2x = ix + t2 * rx, h2y = iy + t2 * ry;      // second specular point
+      const h2x = bx2 + t2 * px2, h2y = by2 + t2 * py2;
       const u2 = (h2y - eP[o2 + 1]) * n2x - (h2x - eP[o2]) * n2y;
       if (u2 < -1e-6 || u2 > sc.eLen[w2] + 1e-6) continue;
-      const w1 = i2w1[i], o1 = w1 * 4, n1x = eP[o1 + 2], n1y = eP[o1 + 3];
-      const jx = i2ax[i], jy = i2ay[i];                  // first-order image
+      const w1 = i3w1[i], o1 = w1 * 4, n1x = eP[o1 + 2], n1y = eP[o1 + 3];
+      const jx = sc.hi.i3ax[i], jy = sc.hi.i3ay[i];          // first-order image
       const qx = h2x - jx, qy = h2y - jy;
       const den1 = qx * n1x + qy * n1y;
       if (den1 <= 1e-12) continue;
       const t1 = ((eP[o1] - jx) * n1x + (eP[o1 + 1] - jy) * n1y) / den1;
       if (t1 <= 1e-9 || t1 >= 1) continue;
-      const h1x = jx + t1 * qx, h1y = jy + t1 * qy;      // first specular point
+      const h1x = jx + t1 * qx, h1y = jy + t1 * qy;
       const u1 = (h1y - eP[o1 + 1]) * n1x - (h1x - eP[o1]) * n1y;
       if (u1 < -1e-6 || u1 > sc.eLen[w1] + 1e-6) continue;
+      const rd = Math.sqrt(rx * rx + ry * ry);
+      const l2 = Math.sqrt(px2 * px2 + py2 * py2), l1 = Math.sqrt(qx * qx + qy * qy);
+      let g = pathGain(mp, rd) * wallReflectance(mp, den3 / rd) * wallReflectance(mp, den2 / l2)
+            * wallReflectance(mp, den1 / l1);
       const c1 = segCross(sc, ax, ay, h1x, h1y, bTx);
       if (c1 < 0) continue;
       let li = _inLen;
       if (segCross(sc, h1x, h1y, h2x, h2y, 0) < 0) continue;
-      const c3 = segCross(sc, h2x, h2y, px, py, bRx);
-      if (c3 < 0) continue;
+      if (segCross(sc, h2x, h2y, h3x, h3y, 0) < 0) continue;
+      const c4 = segCross(sc, h3x, h3y, px, py, bRx);
+      if (c4 < 0) continue;
       li += _inLen;
-      const rd = Math.sqrt(rx * rx + ry * ry);
-      let g = pathGain(mp, rd) * wallReflectance(mp, den2 / rd)
-            * wallReflectance(mp, den1 / Math.sqrt(qx * qx + qy * qy)) * mp.leTab[c1 + c3];
+      g *= mp.leTab[c1 + c4];
       if (kIn > 0 && li > 0) g *= Math.exp(-kIn * li);
+      // wall tops, at the unfolded distance of each specular point from the Tx
+      const zmax = ht > hr ? ht : hr, a1 = t1 * l1, a2 = t2 * l2, a3 = t3 * rd;
+      let clr = sc.bH[w1 >> 2] - zmax;
+      if (clr * clr < mp.exLit * rd || clr < 0) g *= wallTopFactor(mp, sc.bH[w1 >> 2], a1, rd - a1, rd);
+      clr = sc.bH[w2 >> 2] - zmax;
+      if (clr * clr < mp.exLit * rd || clr < 0) g *= wallTopFactor(mp, sc.bH[w2 >> 2], a2, rd - a2, rd);
+      clr = sc.bH[w3 >> 2] - zmax;
+      if (clr * clr < mp.exLit * rd || clr < 0) g *= wallTopFactor(mp, sc.bH[w3 >> 2], a3, rd - a3, rd);
       if (edge) {
-        // any corner one of the three legs just clears (wall ends included): lit side only
-        let best = legMinExcess(sc, ax, ay, h1x, h1y, mp.exLit);
-        best = legMinExcess(sc, h1x, h1y, h2x, h2y, best);
-        best = legMinExcess(sc, h2x, h2y, px, py, best);
+        // any corner one of the four legs just clears (wall ends included), by the excess path of the unfolded ray
+        let best = legMinExcessU(sc, ax, ay, h1x, h1y, mp.exLit, 0, rd - a1);
+        best = legMinExcessU(sc, h1x, h1y, h2x, h2y, best, a1, rd - a2);
+        best = legMinExcessU(sc, h2x, h2y, h3x, h3y, best, a2, rd - a3);
+        best = legMinExcessU(sc, h3x, h3y, px, py, best, a3, 0);
         g *= grazeFactor(mp, best);
       }
       refl += g;
-      if (rec) rec.push({ type: 'reflected', component: 'reflected', gain: g, order: 2, points: [[ax, ay], [h1x, h1y], [h2x, h2y], [px, py]] });
+      if (rec) rec.push({ type: 'reflected', component: 'reflected', gain: g, order: 3, points: [[ax, ay], [h1x, h1y], [h2x, h2y], [h3x, h3y], [px, py]] });
     }
   }
-  out[C_REFLECTED] = refl;
-  return d;
+  }
+  return refl;
 }
 
 // Loss factor for a reflection off a wall whose top (height H) is near or below the ray.
@@ -2090,17 +2550,18 @@ function gainToDbm(g, link_mW) {
 // whose range includes it. The lists are supersets: every image the full loop
 // would accept is in them, in the same order, so results are bit-identical.
 const BEAM_MARGIN = 1e-3;                 // m added to each wall end (the ray test itself allows 1e-6)
-function beamPlanes(sc, n, ix, iy, iw) {
+function beamPlanes(sc, n, ix, iy, iw, u0, u1) {      // u0, u1 (optional): the part of each wall to use, as positions along it (u0 > u1: none)
   const hp = new Float64Array(n * 9), eP = sc.eP;
   for (let i = 0; i < n; i++) {
     const w = iw[i], o = w * 4, q = i * 9;
     const wx = eP[o], wy = eP[o + 1], nx = eP[o + 2], ny = eP[o + 3], len = sc.eLen[w];
     const s = (wx - ix[i]) * nx + (wy - iy[i]) * ny;       // how far the image lies behind the wall
-    if (!(s > 0)) { hp[q + 2] = -1; hp[q + 5] = 1; hp[q + 8] = 1; continue; }      // can never pass: empty
+    if (!(s > 0) || (u0 && !(u0[i] <= u1[i]))) { hp[q + 2] = -1; hp[q + 5] = 1; hp[q + 8] = 1; continue; }      // can never pass: empty
     hp[q] = nx; hp[q + 1] = ny; hp[q + 2] = 1e-6 - (wx * nx + wy * ny);           // receiver in front of the wall
     if (!(s >= 1e-2)) { hp[q + 5] = 1; hp[q + 8] = 1; continue; }                 // image almost on the wall line: no wedge
-    const ax = wx + BEAM_MARGIN * ny, ay = wy - BEAM_MARGIN * nx;                 // wall start, pushed outwards
-    const bx = wx - (len + BEAM_MARGIN) * ny, by = wy + (len + BEAM_MARGIN) * nx; // wall end, pushed outwards
+    const a0 = u0 ? u0[i] : 0, a1 = u1 ? u1[i] : len;
+    const ax = wx + (BEAM_MARGIN - a0) * ny, ay = wy - (BEAM_MARGIN - a0) * nx;   // wall start, pushed outwards
+    const bx = wx - (a1 + BEAM_MARGIN) * ny, by = wy + (a1 + BEAM_MARGIN) * nx;   // wall end, pushed outwards
     for (let e = 0; e < 2; e++) {
       const px = e ? bx : ax, py = e ? by : ay, ox = e ? ax : bx, oy = e ? ay : by;
       let a = -(py - iy[i]), b = px - ix[i];
@@ -2213,18 +2674,46 @@ function edgeCandidates(sc, mp, wy, bx, bw, gridW) {
   rowLists(sc, sc.pImg.length, sc.hpP, wy, bx, bw, gridW, 'cpOff', 'cpList', 15);
   rowLists(sc, sc.xpC.length, sc.hpX, wy, bx, bw, gridW, 'cxOff', 'cxList');
 }
-function rowCandidates(sc, maxBounces, wy, bx, bw, gridW, mp) {
-  const key = sc.rowKey, ek = mp && mp.edge ? mp.exMax : 0;
-  if (key && key[0] === wy && key[1] === bx && key[2] === bw && key[3] === gridW && key[4] === maxBounces && key[5] === ek && (ek === 0 || (sc.pOff !== null && sc.pFreq === mp.lambda))) return;
-  sc.rowEdge = false;
+// Candidate list of the current row for the knife edges of the second-order images:
+// cqOff / cqList hold indices into sc.hi.qC ... Same construction as for the first order:
+// the cone from the image about the pair's point, and for the mirrored kinds the beam
+// from that point through wall 2.
+function edge2Candidates(sc, mp, wy, bx, bw, gridW) {
+  if (sc.hi.qOff === null || sc.hi.qFreq !== mp.lambda) buildEdgePairs2(sc, mp);
+  const nP = sc.hi.qC.length;
+  if (sc.hi.hpQ === null || sc.hi.hpQex !== mp.exMax) {
+    const ox = new Float64Array(nP), oy = new Float64Array(nP), kx = new Float64Array(nP), ky = new Float64Array(nP), wl = new Int32Array(nP);
+    for (let q = 0; q < nP; q++) { const j = sc.hi.qImg[q]; ox[q] = sc.i2x[j]; oy[q] = sc.i2y[j]; kx[q] = sc.hi.qK[q * 2]; ky[q] = sc.hi.qK[q * 2 + 1]; wl[q] = sc.i2w2[j]; }
+    const cone = conePlanes(nP, ox, oy, kx, ky, mp.exMax), beam = beamPlanes(sc, nP, kx, ky, wl), hp = new Float64Array(nP * 15);
+    for (let q = 0; q < nP; q++) {
+      const o = q * 15, mir = sc.hi.qKind[q] !== 0;
+      for (let j = 0; j < 6; j++) hp[o + j] = cone[q * 9 + 3 + j];
+      for (let j = 0; j < 9; j++) hp[o + 6 + j] = mir ? beam[q * 9 + j] : (j % 3 === 2 ? 1 : 0);
+    }
+    sc.hi.hpQ = hp; sc.hi.hpQex = mp.exMax;
+  }
+  rowLists(sc.hi, nP, sc.hi.hpQ, wy, bx, bw, gridW, 'cqOff', 'cqList', 15);
+}
+function rowCandidates(sc, maxBounces, wy, bx, bw, gridW, mp, third) {
+  const key = sc.rowKey, ek = mp && mp.edge ? mp.exMax : 0, k3 = third && maxBounces >= 2 ? 1 : 0;
+  if (key && key[0] === wy && key[1] === bx && key[2] === bw && key[3] === gridW && key[4] === maxBounces && key[5] === ek && key[6] === k3 && (ek === 0 || (sc.pOff !== null && sc.pFreq === mp.lambda))
+      && (ek === 0 || maxBounces < 2 || (sc.hi.qOff !== null && sc.hi.qFreq === mp.lambda && sc.hi.hpQ !== null))) return;
+  sc.rowEdge = false; sc.hi.rowEdge2 = false; sc.hi.row3 = false;
   if (ek > 0 && maxBounces >= 1) { edgeCandidates(sc, mp, wy, bx, bw, gridW); sc.rowEdge = true; }
   if (!sc.hp1) sc.hp1 = beamPlanes(sc, sc.n1, sc.i1x, sc.i1y, sc.i1w);
   rowLists(sc, sc.n1, sc.hp1, wy, bx, bw, gridW, 'c1off', 'c1list');
   if (maxBounces >= 2) {
-    if (!sc.hp2) sc.hp2 = beamPlanes(sc, sc.n2, sc.i2x, sc.i2y, sc.i2w2);
+    if (!sc.hp2) { if (sc.hi.i2u0 === null) buildSecondBeams(sc); sc.hp2 = beamPlanes(sc, sc.n2, sc.i2x, sc.i2y, sc.i2w2, sc.hi.i2u0, sc.hi.i2u1); }
     rowLists(sc, sc.n2, sc.hp2, wy, bx, bw, gridW, 'c2off', 'c2list');
+    if (ek > 0) { edge2Candidates(sc, mp, wy, bx, bw, gridW); sc.hi.rowEdge2 = true; }
+    if (k3) {
+      if (sc.hi.i3x === null) buildThirdOrder(sc);
+      if (!sc.hi.hp3) sc.hi.hp3 = beamPlanes(sc, sc.hi.n3, sc.hi.i3x, sc.hi.i3y, sc.hi.i3w3, sc.hi.i3u0, sc.hi.i3u1);
+      rowLists(sc.hi, sc.hi.n3, sc.hi.hp3, wy, bx, bw, gridW, 'c3off', 'c3list');
+      sc.hi.row3 = true;
+    }
   }
-  sc.rowKey = [wy, bx, bw, gridW, maxBounces, ek];
+  sc.rowKey = [wy, bx, bw, gridW, maxBounces, ek, k3];
 }
 // Path gain for cells i0 .. i1-1 (row by row, row 0 at the top) of a gridW x gridH
 // grid over the world rectangle (bx, by, bw, bh), written to out[o...]. The cell
@@ -2233,7 +2722,7 @@ function rowCandidates(sc, maxBounces, wy, bx, bw, gridW, mp) {
 const FINE_GRID_CELLS = 1500, EDGE_LIST_MIN_COLS = 32;
 function computeGainCells(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, i0, i1, out, o) {
   if (maxBounces >= 2 && scene.i2x === null) buildSecondOrder(scene);
-  const cull = scene.n1 + (maxBounces >= 2 ? scene.n2 : 0) >= 12 || (mp.edge && scene.n1 >= 4);
+  const cull = scene.n1 + (maxBounces >= 2 ? scene.n2 : 0) >= 12 || (mp.edge && scene.n1 >= 4) || (mp.third && maxBounces >= 2 && scene.n2 >= 4);
   // The direction tables (buildSectors, buildLegSectors) and the edge-term lists are
   // built per scene and per row: on a coarse grid (a live frame rebuilds the scene
   // every time) they cost more than they save, so they are left out there.
@@ -2244,7 +2733,7 @@ function computeGainCells(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, i
     while (i < i1) {
       const gy = (i / gridW) | 0, rowEnd = Math.min(i1, (gy + 1) * gridW);
       const wy = by + bh - (gy + 0.5) / gridH * bh;
-      if (cull) rowCandidates(scene, maxBounces, wy, bx, bw, gridW, mpRow);
+      if (cull) rowCandidates(scene, maxBounces, wy, bx, bw, gridW, mpRow, mp.third);
       for (let gx = i - gy * gridW; i < rowEnd; i++, gx++) {
         if (cull) scene.col = gx;
         out[o++] = computeGainAt(bx + (gx + 0.5) / gridW * bw, wy, maxBounces, scene, mp);
@@ -2278,10 +2767,13 @@ function computeGainRows(scene, mp, maxBounces, bx, by, bw, bh, gridW, gridH, y0
 //                    'through'                points: Tx, every wall crossing in order, Rx; walls, indoor_m
 //                    'rooftop'                points: Tx, first roof edge met, last roof edge left, Rx (in plan);
 //                                             roofPoint: { x, y, height_m } of the equivalent knife edge, or null; v
-//                    'reflected'              order 1 or 2; points: Tx, specular point(s), Rx
+//                    'reflected'              order 1, 2 or 3; points: Tx, specular point(s), Rx
 //                    'reflected-inside'       reflection off an inside face; points: Tx, specular point, Rx
 //                    'reflected-diffracted'   points: Tx, specular point, corner, Rx (Tx, wall end, Rx when the corner is the end of the wall); v
 //                    'diffracted-reflected'   points: Tx, corner, specular point, Rx; v
+//                    'reflected-diffracted-reflected'  points: Tx, specular point, corner, specular point, Rx; v
+//                    The three bent-reflection types also come with two reflections (order: 2): then points has
+//                    one more specular point, and marks lists what each inner point is ('spec' or 'corner').
 //                    'diffracted'             points: Tx, corner, Rx
 //                    'double-diffracted'      points: Tx, corner, corner, Rx
 const BREAKDOWN_PATHS = 5;
@@ -3866,9 +4358,13 @@ const RAY_STYLE = {
   'double-diffracted':    { dash: [5, 3, 1, 3],          label: 'diffracted twice' },
   'reflected-diffracted': { dash: [12, 4, 2, 4, 2, 4],   label: 'reflected, then corner' },
   'diffracted-reflected': { dash: [12, 4, 2, 4, 2, 4],   label: 'corner, then reflected' },
+  'reflected-diffracted-reflected': { dash: [12, 4, 2, 4, 2, 4], label: 'reflected, corner, reflected' },
 };
 function rayLabel(p) {
   if (p.type === 'reflected' && p.order === 2) return 'reflected twice';
+  if (p.type === 'reflected' && p.order === 3) return 'reflected three times';
+  if (p.order === 2 && p.type === 'reflected-diffracted') return 'reflected twice, then corner';
+  if (p.order === 2 && p.type === 'diffracted-reflected' && p.points.length === 5) return 'corner, then reflected twice';
   return (RAY_STYLE[p.type] || RAY_STYLE.direct).label;
 }
 // Where a straight segment crosses building walls
@@ -3894,6 +4390,7 @@ function pathMarkers(p) {
   if (m) return m;
   m = [];
   const pts = p.points, n = pts.length, add = (q, kind) => m.push({ x: q[0], y: q[1], kind });
+  if (p.marks) { for (let i = 0; i < p.marks.length && i + 1 < n - 1; i++) add(pts[i + 1], p.marks[i]); markerCache.set(p, m); return m; }
   switch (p.type) {
     case 'reflected': case 'reflected-inside': for (let i = 1; i < n - 1; i++) add(pts[i], 'spec'); break;
     case 'diffracted': case 'double-diffracted': for (let i = 1; i < n - 1; i++) add(pts[i], 'corner'); break;
