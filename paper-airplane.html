@@ -1,0 +1,1476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper airplane wind tunnel</title>
+<meta name="description" content="An interactive wind tunnel for paper airplanes: choose the paper, fold, wing tips and angle of attack, then watch a live fluid simulation and read lift, drag, stability and glide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: an instrument bench. A dark test-section window on the left, the build controls on the right, readouts set like gauge plates. */
+:root{--bg:#eceff2;--panel:#fff;--ink:#15222c;--muted:#566774;--line:#d2d9df;--accent:#cf4f17;--lift:#0c8273;--bad:#b3261e;--tunnel:#0d1922;
+ --display:"Barlow Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0a1319;--panel:#121e28;--ink:#e5ecf1;--muted:#93a4b1;--line:#25353f;--accent:#f07a3c;--lift:#41c4b0;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0a1319;--panel:#121e28;--ink:#e5ecf1;--muted:#93a4b1;--line:#25353f;--accent:#f07a3c;--lift:#41c4b0;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);-webkit-text-size-adjust:100%}
+h1,h2{font-family:var(--display);font-weight:600;letter-spacing:.02em;text-transform:uppercase;margin:0;text-wrap:balance}
+h1{font-size:30px;line-height:1.05} h2{font-size:17px;color:var(--muted)}
+.num{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:1180px;margin:0 auto;padding:18px 16px 40px;display:grid;gap:16px}
+.bench{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:940px){.bench{grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);align-items:start}}
+.col{display:grid;gap:16px;min-width:0}
+@media (max-width:939px){.col{display:contents}.o1{order:1}.o2{order:2}.o3{order:3}.o4{order:4}.o5{order:5}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:12px;min-width:0}
+</style>
+<div class="wrap">
+<header>
+  <h1>Paper airplane wind tunnel</h1>
+</header>
+
+<div class="bench">
+<div class="col">
+
+<style>
+.tunnel{background:var(--tunnel);border-radius:10px;overflow:hidden;border:1px solid #223340}
+.stage{position:relative;display:flex;flex-direction:column}
+#view.slice{aspect-ratio:16/9}
+.cv{position:relative}
+#gl,#sliceGl{position:absolute;inset:0;width:100%;height:100%;display:none}
+#view{position:relative}
+#view:not(.slice){touch-action:none}
+.hud,.legend{text-shadow:0 1px 3px #0d1922,0 0 6px #0d1922}
+.tiltBtn{pointer-events:auto;font:500 11px var(--body);color:#dfe8ee;background:#13222d;border:1px solid #3a4d5b;border-radius:6px;padding:5px 9px;cursor:pointer;min-height:28px}
+@media (max-width:939px){.hud{position:static!important;order:-1;padding:8px 10px}.legend{position:static!important;padding:6px 10px 2px;align-items:center}}
+@media (max-width:499px){.quick label{grid-template-columns:1fr auto!important;row-gap:0}.quick label input{grid-column:1/-1;order:3;height:36px}}
+#view{display:block;width:100%;height:auto;aspect-ratio:4/3;touch-action:pan-y;cursor:grab}
+@media (min-width:940px){#view{aspect-ratio:16/10}}
+.hud{position:absolute;left:10px;top:8px;right:10px;display:flex;flex-wrap:wrap-reverse;justify-content:space-between;gap:6px 8px;align-items:flex-start;pointer-events:none;color:#c7d5df;font-size:12px}
+.hud b{font-family:var(--display);font-size:15px;letter-spacing:.04em;text-transform:uppercase;font-weight:600;color:#fff}
+.hud>div:first-child{min-width:0}
+.seg{flex:none;display:inline-flex;border:1px solid #3a4d5b;border-radius:7px;overflow:hidden;pointer-events:auto;background:#13222d}
+.seg button{white-space:nowrap;font:500 12px var(--body);color:#c7d5df;background:none;border:0;padding:6px 9px;min-height:36px;cursor:pointer}
+.seg button:focus-visible{outline-offset:-2px}
+.seg button[aria-pressed="true"]{background:#e9eef2;color:#12202a}
+.legend{position:absolute;left:10px;bottom:8px;right:10px;display:flex;gap:12px;flex-wrap:wrap;color:#b8c7d2;font-size:11px;pointer-events:none}
+.legend i{display:inline-block;width:22px;height:6px;border-radius:3px;margin-right:5px;vertical-align:middle}
+.quick{padding:12px 14px;display:grid;gap:10px;background:#12222d;color:#dfe8ee}
+.quick label{display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;font-size:13px}
+.quick output{text-align:right;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px;margin:0}
+</style>
+<section class="tunnel" aria-label="Wind tunnel test section">
+  <div class="stage">
+  <div class="cv"><canvas id="gl" aria-hidden="true"></canvas><canvas id="view" width="960" height="720"></canvas></div>
+  <div class="hud">
+    <div><b id="hudName">Classic dart</b><br><span id="hudSub" class="num"></span></div>
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" id="modeS" aria-pressed="true">Flow slice</button>
+      <button type="button" id="modeP" aria-pressed="false">3D pressure</button>
+      <button type="button" id="modeL" aria-pressed="false">3D layers</button>
+    </div>
+  </div>
+  <div class="legend" id="legend"></div>
+  </div>
+  <div class="quick">
+    <label for="alpha">Angle of attack <input type="range" id="alpha" min="-10" max="30" step="0.5" value="6"><output id="alphaO" class="num"></output></label>
+    <label for="speed">Airspeed <input type="range" id="speed" min="1" max="12" step="0.1" value="5"><output id="speedO" class="num"></output></label>
+  </div>
+</section>
+
+<style>
+.plates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (min-width:560px) and (max-width:939px),(min-width:1180px){.plates{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.plate{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;border-top:3px solid var(--line);min-width:0}
+.plate.l{border-top-color:var(--lift)} .plate.d{border-top-color:var(--accent)}
+.plate small{display:block;font-family:var(--display);font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.plate strong{display:block;font-size:24px;font-weight:600;line-height:1.2;white-space:nowrap}
+.plate span{display:block;font-size:12px;color:var(--muted)}
+.chip{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;border:1px solid currentColor}
+.chip.ok{color:var(--lift)} .chip.warn{color:var(--accent)} .chip.bad{color:var(--bad)}
+.flight p{margin:0;max-width:65ch}
+.flight .row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+</style>
+<section class="plates o1" aria-label="Force balance">
+  <div class="plate l"><small>Lift</small><strong class="num" id="rLift">–</strong><span id="rLiftS" class="num"></span></div>
+  <div class="plate d"><small>Drag</small><strong class="num" id="rDrag">–</strong><span id="rDragS" class="num"></span></div>
+  <div class="plate"><small>Lift / drag</small><strong class="num" id="rLD">–</strong><span id="rLDS" class="num"></span></div>
+  <div class="plate"><small>Pitching moment</small><strong class="num" id="rCM">–</strong><span id="rCMS" class="num"></span></div>
+</section>
+
+<section class="card flight o3">
+  <h2>Free flight</h2>
+  <div class="row"><span class="chip" id="stabChip">–</span><span id="stabText"></span></div>
+  <p id="trimText"></p>
+</section>
+
+<style>
+.charts{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:620px){.charts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.charts figure{margin:0;display:grid;gap:4px;min-width:0}
+.charts figcaption{font-size:12px;color:var(--muted)}
+.charts canvas{width:100%;height:auto;aspect-ratio:3/2;display:block}
+.key{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 8px}
+</style>
+<section class="card o4">
+  <h2>Polars for this build</h2>
+  <div class="charts">
+    <figure><canvas id="c1" width="600" height="400" role="img" aria-label="Lift coefficient and lift to drag ratio against angle of attack"></canvas>
+      <figcaption><span class="key" style="background:var(--lift);margin-left:0"></span>Lift coefficient <span class="key" style="background:var(--accent)"></span>Lift / drag (right scale). The dot is the tunnel setting.</figcaption></figure>
+    <figure><canvas id="c2" width="600" height="400" role="img" aria-label="Pitching moment against angle of attack"></canvas>
+      <figcaption><span class="key" style="background:var(--ink);margin-left:0"></span>Pitching moment about the centre of gravity. It glides where the curve crosses zero going downward.</figcaption></figure>
+  </div>
+</section>
+
+</div>
+<div class="col">
+
+<style>
+.field{display:grid;gap:5px;min-width:0}
+.field>label,.field>span.lab{font-family:var(--display);font-size:14px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+select{width:100%;font:15px var(--body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px}
+.opts{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.opts.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.opts label{position:relative;display:block;border:1px solid var(--line);border-radius:7px;padding:8px 10px;cursor:pointer;font-weight:500;font-size:14px;text-align:center}
+.opts input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.opts label:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.opts label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.sl{display:grid;grid-template-columns:1fr 62px;gap:10px;align-items:center}
+.sl output{text-align:right;font-weight:600}
+.hint{font-size:12.5px;color:var(--muted);margin:0}
+ol.steps{margin:0;padding-left:20px;font-size:13.5px;color:var(--muted)}
+#plan{width:100%;height:auto;aspect-ratio:5/4;display:block}
+</style>
+<section class="card o2" aria-label="Build controls">
+  <h2>Build</h2>
+  <div class="two">
+    <div class="field"><label for="paper">Paper size</label>
+      <select id="paper"><option value="letter">US Letter</option><option value="a4">A4</option><option value="legal">US Legal</option><option value="a5">A5</option><option value="a3">A3</option></select></div>
+    <div class="field"><label for="gsm">Paper weight</label>
+      <select id="gsm"><option value="75">75 g/m² (20 lb)</option><option value="80">80 g/m²</option><option value="90">90 g/m² (24 lb)</option><option value="120">120 g/m² (32 lb)</option></select></div>
+  </div>
+  <div class="field"><span class="lab" id="foldLab">Fold</span>
+    <div class="opts" id="designs" role="radiogroup" aria-labelledby="foldLab"></div>
+    <p class="hint" id="dNote"></p>
+    <ol class="steps" id="dSteps"></ol>
+  </div>
+  <div class="field"><span class="lab" id="tipsLab">Wing tips</span>
+    <div class="opts three" role="radiogroup" aria-labelledby="tipsLab">
+      <label><input type="radio" name="tips" id="tips0" value="0" checked>Straight</label>
+      <label><input type="radio" name="tips" id="tips1" value="1">Folded up</label>
+      <label><input type="radio" name="tips" id="tips2" value="-1">Folded down</label>
+    </div>
+  </div>
+  <div class="field"><span class="lab" id="podsLab">Jet engines</span>
+    <div class="opts" role="radiogroup" aria-labelledby="podsLab">
+      <label><input type="radio" name="pods" id="pods0" value="0" checked>None</label>
+      <label><input type="radio" name="pods" id="pods1" value="1">Cut and folded out</label>
+    </div>
+    <p class="hint">Two cuts across each wing crease, with the strip between them pushed through so it hangs under the wing root as a square duct.</p></div>
+  <div class="field"><label for="tipFrac">Tip fold size</label>
+    <div class="sl"><input type="range" id="tipFrac" min="8" max="35" step="1" value="18"><output id="tipFracO" class="num"></output></div></div>
+  <div class="field"><label for="tab">Trailing edge bent up</label>
+    <div class="sl"><input type="range" id="tab" min="-10" max="15" step="0.5" value="0"><output id="tabO" class="num"></output></div>
+    <p class="hint">Bends the rear sixth of the wing. This is the elevator: a flat sheet needs a little of it to glide.</p></div>
+  <div class="field"><label for="dihedral">Wing dihedral</label>
+    <div class="sl"><input type="range" id="dihedral" min="-10" max="30" step="1" value="8"><output id="dihedralO" class="num"></output></div></div>
+  <div class="field"><label for="ballast">Nose weight</label>
+    <div class="sl"><input type="range" id="ballast" min="0" max="5" step="0.1" value="0"><output id="ballastO" class="num"></output></div>
+    <p class="hint">A standard paper clip is roughly 1 g.</p></div>
+</section>
+
+<section class="card o5">
+  <h2>Plan view and balance</h2>
+  <canvas id="plan" width="600" height="480" role="img" aria-label="Plan view of the folded plane with centre of gravity and neutral point"></canvas>
+  <p class="hint" id="planNote"></p>
+</section>
+
+</div>
+</div>
+
+<style>
+.method{color:var(--muted);font-size:14px}
+.method ul{margin:0;padding-left:20px;display:grid;gap:6px;max-width:75ch}
+.method b{color:var(--ink);font-weight:600}
+</style>
+<section class="card method">
+  <h2>What is and is not simulated</h2>
+  <ul>
+    <li><b>Folding.</b> Each crease is applied to the sheet as a real reflection, so layer counts, mass and centre of gravity follow from the pattern and the paper size.</li>
+    <li><b>Flow slice.</b> A live 2D Navier–Stokes solution (lattice Boltzmann with a Smagorinsky turbulence model, 512 × 288 cells on the graphics chip, or 192 × 108 in script where that is unavailable; vortex-shedding frequency checked against the expected Strouhal range) along the centreline of the plane, including the bent trailing edge and the engine ducts. The fuselage, tip folds and duct side walls are thin sheets lying edge-on to this view, so they are drawn as pale outlines and are not obstacles in the solve. Colour is the spin of the air; grey bands are smoke carried with the flow. It runs at a Reynolds number of a few thousand, below the real value shown beside it, so airspeed changes how fast the picture plays but not its pattern, and a 2D slice has no tip vortices, so it separates and sheds earlier than the real 3D wing. It is a picture of the flow; the force readouts come from the 3D solution below.</li>
+    <li><b>Lift and pressure.</b> A 3D vortex-lattice solution (6 × 12 panels per half wing, wake along the body axis) with tip folds, dihedral and the bent trailing edge in the geometry. On test planforms it reproduces textbook lift slopes to about 5%, and it reads induced drag about 5% low. Coefficients use the unfolded wing area, so folding the tips lowers them partly by definition.</li>
+    <li><b>Sharp edges.</b> Paper cannot hold leading-edge suction, so pressure acts normal to the sheet and the lost suction returns as leading-edge vortex lift (Polhamus analogy). Side-edge vortex lift is left out, which understates lift on blunt, square wings above about 15° and makes them read less stable than they are; the plank glider's verdict is probably pessimistic.</li>
+    <li><b>Drag.</b> Laminar flat-plate skin friction on every wetted surface plus the drag that comes with lift. Fold gaps, edge thickness and warped paper are not included, so real drag is somewhat higher.</li>
+    <li><b>Jet engines.</b> Each duct is in the 3D solution as a floor panel one duct-depth below the wing, a side wall, and the free edges where the wing is cut, with its own wake. Plan area and fore-aft balance do not change, so the effect on lift is small; the extra exposed paper face adds skin friction. Separated flow inside the duct, which the flow slice shows, is not in the force numbers.</li>
+    <li><b>Stability and trim.</b> The neutral point is the small-angle value from 2° to 4°. Trim angles above about 15° are past where a real sheet stays attached, so treat those glide figures as rough.</li>
+    <li><b>Not in the force numbers.</b> Separation bubbles and stall, flexing paper, any lift or pressure drag from the fuselage (it adds friction only), roll and yaw. The 3D smoke is inviscid flow around a rigid flat wake; it shows downwash and tip vortices but no boundary layer. The 3D view is drawn with WebGL where available.</li>
+  </ul>
+</section>
+</div>
+
+<script>
+/* Paper airplane wind tunnel: fold engine + vortex-lattice aerodynamics.
+   Units: metres, kilograms, seconds. Axes: x aft from the nose, y to the right, z up. */
+(function (root) {
+  'use strict';
+  const DEG = Math.PI / 180;
+  const RHO = 1.204, NU = 1.51e-5, G = 9.80665;   // air at 20 °C, sea level
+
+  const PAPERS = {
+    letter: { name: 'US Letter', w: 215.9, l: 279.4 },
+    a4: { name: 'A4', w: 210, l: 297 },
+    legal: { name: 'US Legal', w: 215.9, l: 355.6 },
+    a5: { name: 'A5', w: 148, l: 210 },
+    a3: { name: 'A3', w: 297, l: 420 }
+  };
+
+  /* Each design folds the right half of the sheet (centreline y = 0, nose at x = 0).
+     w = half width, L = length. A fold is a crease through p at angle a (degrees);
+     side +1 moves the material to the left of the crease direction. `to:[A,B]` folds point A onto B.
+     `only` restricts a fold to the layers moved by an earlier step (a locking flap).
+     hinge = the crease where the wing folds out from the fuselage. */
+  const DESIGNS = {
+    dart: {
+      name: 'Classic dart',
+      note: 'Two corner folds, wings creased from the nose. Slender, fast, small wing.',
+      steps: ['Corners to the centreline', 'Slanted edges to the centreline', 'Wings folded down from the nose'],
+      build: (w, L) => ({
+        ops: [{ p: [0, 0], a: 45, side: 1 }, { p: [0, 0], a: 22.5, side: 1 }],
+        hinge: { p: [0, 0], a: 11.25 }
+      })
+    },
+    delta: {
+      name: 'Wide delta',
+      note: 'Dart folds with a shallow fuselage, so nearly the whole sheet becomes wing.',
+      steps: ['Corners to the centreline', 'Slanted edges to the centreline', 'Shallow fuselage, wings folded level'],
+      build: (w, L) => ({
+        ops: [{ p: [0, 0], a: 45, side: 1 }, { p: [0, 0], a: 22.5, side: 1 }],
+        hinge: { p: [0, 0.14 * w], a: 0 }
+      })
+    },
+    nakamura: {
+      name: 'Nakamura lock',
+      note: 'Nose folded back and locked under a small triangle. Heavy nose, broad wing.',
+      steps: ['Corners to the centreline', 'Point folded back to the base of the triangle', 'New corners to the centreline', 'Small tip folded forward as a lock', 'Wings folded level'],
+      build: (w, L) => ({
+        ops: [{ p: [0, 0], a: 45, side: 1 }, { p: [w, 0], a: 90, side: 1 },
+          { to: [[w, w], [1.7 * w, 0]] }, { p: [1.7 * w, 0], a: 90, side: -1, only: 1 }],
+        hinge: { p: [0, 0.22 * w], a: 0 }
+      })
+    },
+    glider: {
+      name: 'Classic glider',
+      note: 'Point folded back, corners folded in again. Broad wing with the weight up front.',
+      steps: ['Corners to the centreline', 'Point folded back to the base of the triangle', 'New corners to the centreline', 'Wings folded level'],
+      build: (w, L) => ({
+        ops: [{ p: [0, 0], a: 45, side: 1 }, { p: [w, 0], a: 90, side: 1 }, { p: [w, 0], a: 45, side: 1 }],
+        hinge: { p: [0, 0.2 * w], a: 0 }
+      })
+    },
+    plank: {
+      name: 'Plank glider',
+      note: 'Front edge rolled over eight times. A rectangular wing with a thick leading edge.',
+      steps: ['Front edge folded over by 1/14 of the length', 'Rolled over seven more times', 'Shallow fuselage, wings folded level'],
+      build: (w, L) => ({
+        ops: Array.from({ length: 8 }, (_, i) => ({ p: [(i + 1) * L / 14, 0], a: 90, side: 1 })),
+        hinge: { p: [0, 0.12 * w], a: 0 }
+      })
+    }
+  };
+
+  // ---------- 2D polygon helpers ----------
+  function polyArea(p) { let s = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
+  function polyCentroid(p) {
+    let s = 0, cx = 0, cy = 0;
+    for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; const c = a[0] * b[1] - b[0] * a[1]; s += c; cx += (a[0] + b[0]) * c; cy += (a[1] + b[1]) * c; }
+    return [cx / (3 * s), cy / (3 * s), Math.abs(s / 2)];
+  }
+  function clip(pts, px, py, nx, ny) {           // keep the side where (q-p)·n >= 0
+    const out = [], N = pts.length;
+    for (let i = 0; i < N; i++) {
+      const a = pts[i], b = pts[(i + 1) % N];
+      const da = (a[0] - px) * nx + (a[1] - py) * ny, db = (b[0] - px) * nx + (b[1] - py) * ny;
+      if (da >= 0) out.push(a);
+      if ((da > 0 && db < 0) || (da < 0 && db > 0)) { const t = da / (da - db); out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); }
+    }
+    return out.length >= 3 && Math.abs(polyArea(out)) > 1e-12 ? out : null;
+  }
+  function foldAll(polys, op, step) {
+    let px, py, nx, ny;
+    if (op.to) { const A = op.to[0], B = op.to[1]; nx = A[0] - B[0]; ny = A[1] - B[1]; const m = Math.hypot(nx, ny); nx /= m; ny /= m; px = (A[0] + B[0]) / 2; py = (A[1] + B[1]) / 2; }
+    else { px = op.p[0]; py = op.p[1]; nx = -Math.sin(op.a * DEG) * op.side; ny = Math.cos(op.a * DEG) * op.side; }
+    const out = [];
+    for (const pl of polys) {
+      if (op.only != null && pl.last !== op.only) { out.push(pl); continue; }
+      const mv = clip(pl.pts, px, py, nx, ny), st = clip(pl.pts, px, py, -nx, -ny);
+      if (st) out.push({ pts: st, last: pl.last });
+      if (mv) out.push({ pts: mv.map(q => { const d = (q[0] - px) * nx + (q[1] - py) * ny; return [q[0] - 2 * d * nx, q[1] - 2 * d * ny]; }).reverse(), last: step });
+    }
+    return out;
+  }
+  function xRange(pieces, n) {                  // chordwise extent of a set of pieces at span station n
+    let lo = Infinity, hi = -Infinity;
+    for (const pc of pieces) {
+      const p = pc.pts;
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i], b = p[(i + 1) % p.length];
+        if ((a[1] - n) * (b[1] - n) <= 0 && a[1] !== b[1]) { const x = a[0] + (n - a[1]) / (b[1] - a[1]) * (b[0] - a[0]); if (x < lo) lo = x; if (x > hi) hi = x; }
+      }
+    }
+    return hi > lo ? [lo, hi] : null;
+  }
+
+  // ---------- geometry: fold the sheet, find mass and planform ----------
+  function buildGeometry(P) {
+    const paper = PAPERS[P.paper], des = DESIGNS[P.design];
+    const w = paper.w / 2000, L = paper.l / 1000;
+    const d = des.build(w, L);
+    let polys = [{ pts: [[0, 0], [L, 0], [L, w], [0, w]], last: -1 }];
+    d.ops.forEach((op, i) => { polys = foldAll(polys, op, i); });
+    // into the hinge frame: x along the wing crease, n > 0 is wing, n < 0 is fuselage
+    const c = Math.cos(d.hinge.a * DEG), s = Math.sin(d.hinge.a * DEG), hx = d.hinge.p[0], hy = d.hinge.p[1];
+    let minX = Infinity;
+    polys.forEach(pl => { pl.pts = pl.pts.map(q => { const X = q[0] - hx, Y = q[1] - hy; const r = [X * c + Y * s, -X * s + Y * c]; if (r[0] < minX) minX = r[0]; return r; }); });
+    polys.forEach(pl => pl.pts.forEach(q => { q[0] -= minX; }));
+    const wing = [], keel = [];
+    for (const pl of polys) {
+      const a = clip(pl.pts, 0, 0, 0, 1), b = clip(pl.pts, 0, 0, 0, -1);
+      if (a) wing.push({ pts: a }); if (b) keel.push({ pts: b });
+    }
+    let b2 = 0, kd = 0, len = 0;
+    wing.forEach(pc => pc.pts.forEach(q => { if (q[1] > b2) b2 = q[1]; if (q[0] > len) len = q[0]; }));
+    keel.forEach(pc => pc.pts.forEach(q => { if (-q[1] > kd) kd = -q[1]; if (q[0] > len) len = q[0]; }));
+    const tips = P.tips | 0, nt = tips ? b2 * (1 - P.tipFrac) : b2;
+    const dih = P.dihedral * DEG, th = dih + tips * 90 * DEG;
+    const span = n => n <= nt ? [n * Math.cos(dih), n * Math.sin(dih)] : [nt * Math.cos(dih) + (n - nt) * Math.cos(th), nt * Math.sin(dih) + (n - nt) * Math.sin(th)];
+    // mass properties (both halves)
+    const sigma = P.gsm / 1000;
+    let m = 0, mx = 0, mz = 0;
+    for (const pc of wing) { const [cx, cn, A] = polyCentroid(pc.pts); m += A; mx += A * cx; mz += A * span(cn)[1]; }
+    for (const pc of keel) { const [cx, cn, A] = polyCentroid(pc.pts); m += A; mx += A * cx; mz += A * cn; }
+    const mb = (P.ballast || 0) / 1000, xb = 0.06 * len, paperMass = 2 * m * sigma;
+    const mass = paperMass + mb;
+    const cg = [(mx / m * paperMass + xb * mb) / mass, 0, mz / m * paperMass / mass];
+    // planform integrals
+    const NS = 240; let S = 0, c2 = 0, xc = 0, Sk = 0;
+    for (let i = 0; i < NS; i++) {
+      const n = b2 * (i + 0.5) / NS, r = xRange(wing, n);
+      if (r) { const ch = r[1] - r[0]; S += ch * b2 / NS; c2 += ch * ch * b2 / NS; xc += (r[0] + ch / 2) * ch * b2 / NS; }
+      if (kd > 0) { const rk = xRange(keel, -kd * (i + 0.5) / NS); if (rk) Sk += (rk[1] - rk[0]) * kd / NS; }
+    }
+    const projSpan = 2 * Math.max(span(nt)[0], span(b2)[0]);
+    /* Engine pods: two cuts across each wing crease, the strip between them pushed through so it hangs below the
+       wing root as a square duct of side d. Plan area and fore-aft balance are unchanged; one more paper face is wetted. The lattice lowers the duct floor and adds its side wall. */
+    let pod = null, podGeo = null;
+    {
+      const rt = xRange(wing, b2 * 0.02) || [0, len], c0 = rt[1] - rt[0], x0 = rt[0] + 0.4 * c0, x1 = rt[0] + 0.72 * c0;
+      const depthAt = x => { let dmax = 0; for (const pc of keel) { const p = pc.pts; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) { const n = a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1]); if (-n > dmax) dmax = -n; } } } return dmax; };
+      const d = Math.min(0.6 * Math.min(depthAt(x0), depthAt(x1), depthAt((x0 + x1) / 2)), 0.3 * nt);
+      if (d > 0.002) podGeo = { x0, x1, d };
+      if (P.pods) pod = podGeo;
+    }
+    const podWet = pod ? 2 * pod.d * (pod.x1 - pod.x0) : 0;
+    return {
+      P, paper, des, w, L, wing, keel, b2, nt, kd, len, tips, dih, span, cg, mass,
+      S: 2 * S, mac: c2 / S, xArea: xc / S, Skeel: Sk, wet: 4 * S + 2 * Sk + podWet, pod, podGeo,
+      xBallast: xb, projSpan, AR: (2 * b2) * (2 * b2) / (2 * S),
+      sheetMass: paper.w * paper.l * 1e-6 * sigma
+    };
+  }
+
+  // ---------- vortex lattice ----------
+  function buildLattice(g, Nc, Ns, tabDeg) {
+    const b2 = g.b2, nt = g.nt, pod = g.podGeo, live = !!g.pod, edges = [];
+    const Nw = g.tips ? Math.max(2, Math.round(Ns * 0.25)) : 0, Nm = Ns - Nw;
+    if (pod) { edges.push(0, pod.d); for (let j = 1; j < Nm; j++) edges.push(pod.d + (nt - pod.d) * Math.sin(Math.PI / 2 * j / (Nm - 1))); }
+    else for (let j = 0; j <= Nm; j++) edges.push(nt * Math.sin(Math.PI / 2 * j / Nm));
+    for (let j = 1; j <= Nw; j++) edges.push(nt + (b2 - nt) * j / Nw);
+    const E = edges.map((n, j) => {
+      const nn = Math.min(Math.max(n, b2 * 2e-4), b2 * (1 - 2e-4));
+      const r = xRange(g.wing, nn) || [g.len, g.len], yz = g.span(n);
+      return { n, le: [r[0], yz[0], yz[1]], te: [r[1], yz[0], yz[1]], winglet: j > Nm };
+    });
+    const lerp = (a, b, t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+    const uni = Array.from({ length: Nc + 1 }, (_, i) => i / Nc), kp = Math.max(1, Nc / 3 | 0);
+    // chordwise breaks of the root strip line up with the front and back of the engine duct
+    const podFr = e => { const c = e.te[0] - e.le[0], a = (pod.x0 - e.le[0]) / c, b = (pod.x1 - e.le[0]) / c, m = Nc - 2 * kp, f = [];
+      for (let i = 0; i <= kp; i++) f.push(a * i / kp); for (let i = 1; i <= kp; i++) f.push(a + (b - a) * i / kp); for (let i = 1; i <= m; i++) f.push(b + (1 - b) * i / m); return f; };
+    const down = (p, d) => [p[0], p[1], p[2] - d];
+    const pan = [], strips = [], traces = [];
+    const tab = tabDeg * DEG;
+    for (let j = 0; j < Ns; j++) {
+      const e0 = E[j], e1 = E[j + 1], isW = e1.winglet, isPod = !!pod && j === 0;
+      const F0 = isPod ? podFr(e0) : uni, F1 = isPod ? podFr(e1) : uni;
+      const c0 = e0.te[0] - e0.le[0], c1 = e1.te[0] - e1.le[0];
+      strips.push({ j, dn: e1.n - e0.n, xle: (e0.le[0] + e1.le[0]) / 2, chord: (c0 + c1) / 2, sweepTan: (e1.le[0] - e0.le[0]) / (e1.n - e0.n), winglet: isW, gamma: 0 });
+      const tr = traces.length; traces.push({ y0: e0.le[1], z0: e0.le[2], y1: e1.le[1], z1: e1.le[2], gamma: 0 });
+      if (isPod && live) traces.push({ y0: e0.le[1], z0: e0.le[2] - pod.d, y1: e1.le[1], z1: e1.le[2] - pod.d, gamma: 0 });
+      for (let i = 0; i < Nc; i++) {
+        const at = (e, F, t) => lerp(e.le, e.te, F[i] + t * (F[i + 1] - F[i]));
+        let A = at(e0, F0, 0.25), B = at(e1, F1, 0.25), q00 = at(e0, F0, 0), q01 = at(e1, F1, 0), q10 = at(e0, F0, 1), q11 = at(e1, F1, 1);
+        let C = lerp(at(e0, F0, 0.75), at(e1, F1, 0.75), 0.5), TA = e0.te, TB = e1.te, trace = tr;
+        const floor = isPod && live && i >= kp && i < 2 * kp;
+        if (floor) {                       // duct floor: the same plan area, one duct depth below the wing, with its own trailing edge
+          const d = pod.d; A = down(A, d); B = down(B, d); C = down(C, d); q00 = down(q00, d); q01 = down(q01, d); q10 = down(q10, d); q11 = down(q11, d);
+          TA = down(lerp(e0.le, e0.te, F0[2 * kp]), d); TB = down(lerp(e1.le, e1.te, F1[2 * kp]), d); trace = tr + 1;
+        }
+        const sv = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+        let nr = cross([1, 0, 0], [0, sv[1], sv[2]]); nr = norm(nr);
+        const d1 = sub(q11, q00), d2 = sub(q01, q10), ar = 0.5 * len3(cross(d1, d2));
+        const isTab = !isW && i === Nc - 1 && tab !== 0;
+        if (isTab) nr = norm([nr[0] * Math.cos(tab) - Math.sin(tab), nr[1] * Math.cos(tab), nr[2] * Math.cos(tab)]);
+        pan.push({ A, B, TA, TB, C, n: nr, area: ar, quad: [q00, q01, q11, q10], strip: j, row: floor ? 99 : i, isTab, winglet: isW, floor, trace, gamma: 0, dcp: 0 });
+      }
+      if (isPod && live) {                 // duct side wall joining the floor to the wing
+        const d = pod.d, y = e1.le[1], z = e1.le[2], L = pod.x1 - pod.x0, tw = traces.length;
+        traces.push({ y0: y, z0: z - d, y1: y, z1: z, gamma: 0 });
+        for (let i = 0; i < kp; i++) {
+          const xa = pod.x0 + L * i / kp, xb = pod.x0 + L * (i + 1) / kp, xq = xa + 0.25 * (xb - xa), xc = xa + 0.75 * (xb - xa);
+          pan.push({ A: [xq, y, z - d], B: [xq, y, z], TA: [pod.x1, y, z - d], TB: [pod.x1, y, z], C: [xc, y, z - d / 2], n: [0, -1, 0], area: (xb - xa) * d,
+            quad: [[xa, y, z - d], [xa, y, z], [xb, y, z], [xb, y, z - d]], strip: -1, row: 99, isTab: false, winglet: false, wall: true, trace: tw, gamma: 0, dcp: 0 });
+        }
+      }
+    }
+    return { pan, strips, traces, Nc, Ns, E };
+  }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function len3(a) { return Math.hypot(a[0], a[1], a[2]); }
+  function norm(a) { const l = len3(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+
+  // velocity induced at (px,py,pz) by a unit-strength straight vortex from a to b, added into o
+  function seg(px, py, pz, ax, ay, az, bx, by, bz, core2, o) {
+    const r1x = px - ax, r1y = py - ay, r1z = pz - az, r2x = px - bx, r2y = py - by, r2z = pz - bz;
+    const cx = r1y * r2z - r1z * r2y, cy = r1z * r2x - r1x * r2z, cz = r1x * r2y - r1y * r2x;
+    const c2 = cx * cx + cy * cy + cz * cz;
+    const r0x = bx - ax, r0y = by - ay, r0z = bz - az;
+    const l1 = Math.sqrt(r1x * r1x + r1y * r1y + r1z * r1z), l2 = Math.sqrt(r2x * r2x + r2y * r2y + r2z * r2z);
+    if (l1 < 1e-12 || l2 < 1e-12) return;
+    const den = c2 + core2 * (r0x * r0x + r0y * r0y + r0z * r0z);
+    if (den < 1e-22) return;
+    const k = (r0x * (r1x / l1 - r2x / l2) + r0y * (r1y / l1 - r2y / l2) + r0z * (r1z / l1 - r2z / l2)) / (4 * Math.PI * den);
+    o[0] += k * cx; o[1] += k * cy; o[2] += k * cz;
+  }
+  // one horseshoe: far wake -> trailing edge -> bound vortex -> trailing edge -> far wake
+  function horseshoe(p, px, py, pz, vx, vz, far, core2, o) {
+    const A = p.A, B = p.B, TA = p.TA, TB = p.TB;
+    seg(px, py, pz, TA[0] + far * vx, TA[1], TA[2] + far * vz, TA[0], TA[1], TA[2], core2, o);
+    seg(px, py, pz, TA[0], TA[1], TA[2], A[0], A[1], A[2], core2, o);
+    seg(px, py, pz, A[0], A[1], A[2], B[0], B[1], B[2], core2, o);
+    seg(px, py, pz, B[0], B[1], B[2], TB[0], TB[1], TB[2], core2, o);
+    seg(px, py, pz, TB[0], TB[1], TB[2], TB[0] + far * vx, TB[1], TB[2] + far * vz, core2, o);
+  }
+  function luSolve(A, b, N) {
+    for (let k = 0; k < N; k++) {
+      let pv = k, mx = Math.abs(A[k * N + k]);
+      for (let r = k + 1; r < N; r++) { const v = Math.abs(A[r * N + k]); if (v > mx) { mx = v; pv = r; } }
+      if (pv !== k) { for (let c = 0; c < N; c++) { const t = A[k * N + c]; A[k * N + c] = A[pv * N + c]; A[pv * N + c] = t; } const t = b[k]; b[k] = b[pv]; b[pv] = t; }
+      const d = A[k * N + k] || 1e-30;
+      for (let r = k + 1; r < N; r++) { const f = A[r * N + k] / d; if (f === 0) continue; for (let c = k; c < N; c++) A[r * N + c] -= f * A[k * N + c]; b[r] -= f * b[k]; }
+    }
+    for (let k = N - 1; k >= 0; k--) { let s = b[k]; for (let c = k + 1; c < N; c++) s -= A[k * N + c] * b[c]; b[k] = s / (A[k * N + k] || 1e-30); }
+    return b;
+  }
+
+  /* Solve the lattice at angle of attack alpha (degrees) for unit airspeed. The wake leaves along the body axis.
+     Returns coefficients without skin friction; addFriction() finishes them for a given speed. */
+  function solve(g, lat, alphaDeg) {
+    const al = alphaDeg * DEG, vx = Math.cos(al), vz = Math.sin(al);
+    const pan = lat.pan, N = pan.length, far = 40 * g.len, core2 = 1e-10;
+    const M = new Float64Array(N * N), rhs = new Float64Array(N), o = [0, 0, 0];
+    for (let m = 0; m < N; m++) {
+      const C = pan[m].C, n = pan[m].n;
+      for (let k = 0; k < N; k++) {
+        o[0] = o[1] = o[2] = 0; horseshoe(pan[k], C[0], C[1], C[2], 1, 0, far, core2, o);
+        let a = o[0] * n[0] + o[1] * n[1] + o[2] * n[2];
+        o[0] = o[1] = o[2] = 0; horseshoe(pan[k], C[0], -C[1], C[2], 1, 0, far, core2, o);
+        a += o[0] * n[0] - o[1] * n[1] + o[2] * n[2];
+        M[m * N + k] = a;
+      }
+      rhs[m] = -(vx * n[0] + vz * n[2]);
+    }
+    const gam = luSolve(M, rhs, N);
+    const q = 0.5 * g.S;                       // dynamic pressure × area for rho = 1... (0.5·V²·S with rho folded out)
+    let Fx = 0, Fz = 0, My = 0, Lkj = 0, xN = 0, sN = 0, gLE = 0;
+    lat.strips.forEach(s => { s.gamma = 0; }); lat.traces.forEach(t => { t.gamma = 0; });
+    for (let k = 0; k < N; k++) {
+      const p = pan[k], G = gam[k]; p.gamma = G; lat.traces[p.trace].gamma += G;
+      if (p.strip >= 0) lat.strips[p.strip].gamma += G;
+      if (p.row === 0 && !p.winglet) gLE += G * lat.strips[p.strip].dn;
+      const l = sub(p.B, p.A), f = cross([vx, 0, vz], l);      // Kutta–Joukowski force per unit Γ
+      Lkj += 2 * G * (-f[0] * vz + f[2] * vx);
+      const fn = G * (f[0] * p.n[0] + f[1] * p.n[1] + f[2] * p.n[2]);   // thin sheet: pressure acts along the normal only
+      const fx = 2 * fn * p.n[0], fz = 2 * fn * p.n[2];
+      const mx = (p.A[0] + p.B[0]) / 2, mz = (p.A[2] + p.B[2]) / 2;
+      Fx += fx; Fz += fz; My += (mz - g.cg[2]) * fx - (mx - g.cg[0]) * fz;
+      xN += mx * fz; sN += fz;
+      p.dcp = p.area > 1e-12 ? fn / (0.5 * p.area) : 0;
+    }
+    // Trefftz-plane induced drag from the wake trace
+    let Di = 0;
+    const S = lat.strips, T = lat.traces;
+    for (const si of T) {
+      const ym = (si.y0 + si.y1) / 2, zm = (si.z0 + si.z1) / 2, dl = Math.hypot(si.y1 - si.y0, si.z1 - si.z0);
+      if (dl < 1e-12) continue;
+      const nyv = -(si.z1 - si.z0) / dl, nzv = (si.y1 - si.y0) / dl;
+      let wn = 0;
+      for (const sj of T) {
+        const Gj = sj.gamma, pts = [[sj.y1, sj.z1, Gj], [sj.y0, sj.z0, -Gj], [-sj.y1, sj.z1, -Gj], [-sj.y0, sj.z0, Gj]];
+        for (const pt of pts) { const dy = ym - pt[0], dz = zm - pt[1], r2 = dy * dy + dz * dz; if (r2 < 1e-16) continue; wn += pt[2] / (2 * Math.PI * r2) * (-dz * nyv + dy * nzv); }
+      }
+      Di += -0.5 * si.gamma * wn * dl * 2;
+    }
+    const CLkj = Lkj / q, CDi = Di / q;
+    // leading-edge suction analogy (Polhamus): the suction a sharp edge cannot hold reappears as vortex lift
+    let wS = 0, cS = 0, xv = 0;
+    for (const s of S) { if (s.winglet) continue; const wgt = Math.abs(s.gamma) * s.dn; const sw = Math.min(Math.abs(Math.atan(s.sweepTan)), 86 * DEG); wS += wgt; cS += wgt * Math.cos(sw); xv += wgt * (s.xle + 0.25 * s.chord); }
+    const cosSweep = wS > 0 ? cS / wS : 1; xv = wS > 0 ? xv / wS : g.xArea;
+    // edge suction = total axial force of the ideal flow minus the part already carried as pressure on bent panels
+    const CT = Math.max(0, CLkj * vz - CDi * vx + Fx / q);
+    const CNv = (gLE >= 0 ? 1 : -1) * CT / cosSweep;
+    const cd = Math.cos(g.dih);
+    const FzV = CNv * q * cd; Fz += FzV; My += -(xv - g.cg[0]) * FzV; xN += xv * FzV; sN += FzV;
+    const Lf = -Fx * vz + Fz * vx, Df = Fx * vx + Fz * vz;
+    return {
+      alpha: alphaDeg, CL: Lf / q, CDp: Df / q, CMp: My / (q * g.mac), CLkj, CDi, CNv, cosSweep,
+      xcp: Math.abs(sN) > 1e-9 * q ? xN / sN : null, gam
+    };
+  }
+  function addFriction(g, r, V) {
+    const Re = V * g.mac / NU, Cf = 1.328 / Math.sqrt(Re);       // Blasius laminar flat plate
+    const CD0 = Cf * g.wet / g.S;
+    const al = r.alpha * DEG, q = 0.5 * RHO * V * V * g.S;
+    // friction acts along the flow at the wing; its small moment arm is the CG height
+    const CM = r.CMp + CD0 * Math.cos(al) * (0 - g.cg[2]) / g.mac;
+    const CD = r.CDp + CD0;
+    return { alpha: r.alpha, Re, CD0, CL: r.CL, CD, CM, LD: r.CL / CD, lift: r.CL * q, drag: CD * q, moment: CM * q * g.mac, q, xcp: r.xcp, CNv: r.CNv, CDi: r.CDi, CLkj: r.CLkj };
+  }
+
+  /* Sweep, neutral point and free-flight trim. */
+  function polar(g, Nc, Ns, tabDeg) {
+    const lat = buildLattice(g, Nc, Ns, tabDeg), raw = [];
+    for (let a = -10; a <= 30; a += 2) raw.push(solve(g, lat, a));
+    const a2 = solve(g, lat, 2), a4 = solve(g, lat, 4);
+    const xnp = g.cg[0] - g.mac * (a4.CMp - a2.CMp) / (a4.CL - a2.CL);
+    return { raw, xnp, margin: (xnp - g.cg[0]) / g.mac, cla: (a4.CL - a2.CL) / (2 * DEG) };
+  }
+  function trim(g, pol) {
+    const W = g.mass * G; let V = 5, out = null;
+    for (let it = 0; it < 4; it++) {
+      const pts = pol.raw.map(r => addFriction(g, r, V)); out = null;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (a.CM > 0 && b.CM <= 0) {
+          const t = a.CM / (a.CM - b.CM), CL = a.CL + t * (b.CL - a.CL), CD = a.CD + t * (b.CD - a.CD), alpha = a.alpha + t * (b.alpha - a.alpha);
+          if (CL > 0.02) { const CR = Math.hypot(CL, CD); V = Math.sqrt(2 * W / (RHO * g.S * CR)); const gam = Math.atan2(CD, CL); out = { alpha, CL, CD, V, glide: CL / CD, sink: V * Math.sin(gam), angle: gam / DEG }; }
+          break;
+        }
+      }
+      if (!out) break;
+    }
+    return out;
+  }
+
+  // total velocity (freestream + both half-wings) for flow visualisation, unit airspeed
+  function velocity(lat, alphaDeg, far, core2, x, y, z, o) {
+    const al = alphaDeg * DEG, vx = Math.cos(al), vz = Math.sin(al), t = [0, 0, 0], pan = lat.pan;
+    let ux = 0, uy = 0, uz = 0;
+    for (let k = 0; k < pan.length; k++) {
+      const G = pan[k].gamma;
+      t[0] = t[1] = t[2] = 0; horseshoe(pan[k], x, y, z, 1, 0, far, core2, t); ux += G * t[0]; uy += G * t[1]; uz += G * t[2];
+      t[0] = t[1] = t[2] = 0; horseshoe(pan[k], x, -y, z, 1, 0, far, core2, t); ux += G * t[0]; uy -= G * t[1]; uz += G * t[2];
+    }
+    o[0] = vx + ux; o[1] = uy; o[2] = vz + uz;
+  }
+
+  const api = { PAPERS, DESIGNS, RHO, NU, G, DEG, buildGeometry, buildLattice, solve, addFriction, polar, trim, velocity, xRange, polyArea };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PaperSim = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>
+/* 2D Navier–Stokes flow slice: lattice Boltzmann (D2Q9, BGK) with a Smagorinsky sub-grid model.
+   Grid x runs downstream, y up. A thin bent plate (the wing section) is a bounce-back wall. */
+(function (root) {
+  'use strict';
+  const CX = [0, 1, 0, -1, 0, 1, -1, -1, 1], CY = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+  const WT = [4 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 36, 1 / 36, 1 / 36, 1 / 36], OPP = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+
+  function create(NX, NY, u0) {
+    const N = NX * NY, s = { NX, NY, N, u0, tau: 0.52, f: new Float64Array(9 * N), f2: new Float64Array(9 * N), solid: new Uint8Array(N),
+      ux: new Float32Array(N), uy: new Float32Array(N), dye: new Float32Array(N), dye2: new Float32Array(N), feqIn: new Float32Array(9), steps: 0 };
+    for (let q = 0; q < 9; q++) { const cu = 3 * CX[q] * u0; s.feqIn[q] = WT[q] * (1 + cu + 0.5 * cu * cu - 1.5 * u0 * u0); }
+    reset(s);
+    return s;
+  }
+  function reset(s) {
+    for (let q = 0; q < 9; q++) s.f.fill(s.feqIn[q], q * s.N, (q + 1) * s.N);
+    s.ux.fill(s.u0); s.uy.fill(0);
+    for (let j = 0; j < s.NY; j++) for (let i = 0; i < s.NX; i++) s.dye[j * s.NX + i] = stripe(j);
+    s.steps = 0;
+  }
+  const stripe = j => (j % 14) < 5 ? 1 : 0;
+
+  /* Wall cells = within `half` cells of any segment [[x0,y0],[x1,y1]]. Cells freed from the wall restart at rest. */
+  function setPlate(s, segs, half) {
+    const { NX, NY, N } = s, m = new Uint8Array(N);
+    for (const sg of segs) {
+      const ax = sg[0][0], ay = sg[0][1], bx = sg[1][0], by = sg[1][1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+      const i0 = Math.max(1, Math.floor(Math.min(ax, bx) - half - 1)), i1 = Math.min(NX - 2, Math.ceil(Math.max(ax, bx) + half + 1));
+      const j0 = Math.max(1, Math.floor(Math.min(ay, by) - half - 1)), j1 = Math.min(NY - 2, Math.ceil(Math.max(ay, by) + half + 1));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        let t = ((i - ax) * dx + (j - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = i - ax - t * dx, ey = j - ay - t * dy;
+        if (ex * ex + ey * ey <= half * half) m[j * NX + i] = 1;
+      }
+    }
+    for (let k = 0; k < N; k++) {
+      if (s.solid[k] && !m[k]) { for (let q = 0; q < 9; q++) s.f[q * N + k] = WT[q]; s.ux[k] = s.uy[k] = 0; s.dye[k] = stripe((k / NX) | 0) * 0.5; }
+      if (m[k]) { s.ux[k] = s.uy[k] = 0; s.dye[k] = 0; }
+    }
+    s.solid = m;
+  }
+
+  function step(s, n) {
+    const { NX, NY, N, solid, ux, uy, feqIn } = s, tau0 = s.tau;
+    for (let it = 0; it < n; it++) {
+      const f = s.f, g = s.f2;
+      // collide
+      for (let k = 0; k < N; k++) {
+        if (solid[k]) continue;
+        const f0 = f[k], f1 = f[N + k], f2 = f[2 * N + k], f3 = f[3 * N + k], f4 = f[4 * N + k], f5 = f[5 * N + k], f6 = f[6 * N + k], f7 = f[7 * N + k], f8 = f[8 * N + k];
+        const rho = f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8;
+        const u = (f1 - f3 + f5 - f6 - f7 + f8) / rho, v = (f2 - f4 + f5 + f6 - f7 - f8) / rho;
+        ux[k] = u; uy[k] = v;
+        const usq = 1.5 * (u * u + v * v), r9 = rho / 9, r36 = rho / 36;
+        const e0 = 4 * r9 * (1 - usq);
+        const e1 = r9 * (1 + 3 * u + 4.5 * u * u - usq), e3 = r9 * (1 - 3 * u + 4.5 * u * u - usq);
+        const e2 = r9 * (1 + 3 * v + 4.5 * v * v - usq), e4 = r9 * (1 - 3 * v + 4.5 * v * v - usq);
+        const a = u + v, b = u - v;
+        const e5 = r36 * (1 + 3 * a + 4.5 * a * a - usq), e7 = r36 * (1 - 3 * a + 4.5 * a * a - usq);
+        const e8 = r36 * (1 + 3 * b + 4.5 * b * b - usq), e6 = r36 * (1 - 3 * b + 4.5 * b * b - usq);
+        const n1 = f1 - e1, n2 = f2 - e2, n3 = f3 - e3, n4 = f4 - e4, n5 = f5 - e5, n6 = f6 - e6, n7 = f7 - e7, n8 = f8 - e8;
+        const pxx = n1 + n3 + n5 + n6 + n7 + n8, pyy = n2 + n4 + n5 + n6 + n7 + n8, pxy = n5 - n6 + n7 - n8;
+        const Q = Math.sqrt(pxx * pxx + pyy * pyy + 2 * pxy * pxy);
+        const om = 2 / (tau0 + Math.sqrt(tau0 * tau0 + 0.65 * Q / rho));      // Smagorinsky, C = 0.16
+        f[k] = f0 - om * (f0 - e0); f[N + k] = f1 - om * n1; f[2 * N + k] = f2 - om * n2; f[3 * N + k] = f3 - om * n3; f[4 * N + k] = f4 - om * n4;
+        f[5 * N + k] = f5 - om * n5; f[6 * N + k] = f6 - om * n6; f[7 * N + k] = f7 - om * n7; f[8 * N + k] = f8 - om * n8;
+      }
+      // stream (pull) with half-way bounce-back at walls
+      for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+        const k = j * NX + i; if (solid[k]) continue;
+        g[k] = f[k];
+        let r = k - 1; g[N + k] = solid[r] ? f[3 * N + k] : f[N + r]; r = k - NX; g[2 * N + k] = solid[r] ? f[4 * N + k] : f[2 * N + r];
+        r = k + 1; g[3 * N + k] = solid[r] ? f[N + k] : f[3 * N + r]; r = k + NX; g[4 * N + k] = solid[r] ? f[2 * N + k] : f[4 * N + r];
+        r = k - 1 - NX; g[5 * N + k] = solid[r] ? f[7 * N + k] : f[5 * N + r]; r = k + 1 - NX; g[6 * N + k] = solid[r] ? f[8 * N + k] : f[6 * N + r];
+        r = k + 1 + NX; g[7 * N + k] = solid[r] ? f[5 * N + k] : f[7 * N + r]; r = k - 1 + NX; g[8 * N + k] = solid[r] ? f[6 * N + k] : f[8 * N + r];
+      }
+      // inlet, top and bottom hold the free stream; outlet copies its neighbour
+      for (let q = 0; q < 9; q++) {
+        const o = q * N, e = feqIn[q];
+        for (let j = 0; j < NY; j++) { g[o + j * NX] = e; g[o + j * NX + NX - 1] = g[o + j * NX + NX - 2]; }
+        for (let i = 0; i < NX; i++) { g[o + i] = e; g[o + (NY - 1) * NX + i] = e; }
+      }
+      s.f = g; s.f2 = f;
+    }
+    s.steps += n;
+  }
+
+  /* Carry the smoke bands with the flow (semi-Lagrangian), dt in lattice steps. */
+  function advectDye(s, dt) {
+    const { NX, NY, ux, uy, solid, dye, dye2 } = s;
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i;
+      if (solid[k]) { dye2[k] = 0; continue; }
+      if (i === 0) { dye2[k] = stripe(j); continue; }
+      let x = i - ux[k] * dt, y = j - uy[k] * dt;
+      x = x < 0 ? 0 : x > NX - 1.001 ? NX - 1.001 : x; y = y < 0 ? 0 : y > NY - 1.001 ? NY - 1.001 : y;
+      const x0 = x | 0, y0 = y | 0, tx = x - x0, ty = y - y0, b = y0 * NX + x0;
+      dye2[k] = (dye[b] * (1 - tx) + dye[b + 1] * tx) * (1 - ty) + (dye[b + NX] * (1 - tx) + dye[b + NX + 1] * tx) * ty;
+    }
+    s.dye = dye2; s.dye2 = dye;
+  }
+
+  /* Paint into RGBA pixels (one per cell, top row first): smoke bands in grey, spin in colour. chord in cells. */
+  function render(s, px, chord) {
+    const { NX, NY, ux, uy, solid, dye, u0 } = s, sc = chord / u0 / 9;
+    for (let j = 0; j < NY; j++) {
+      const row = (NY - 1 - j) * NX * 4;
+      for (let i = 0; i < NX; i++) {
+        const k = j * NX + i, o = row + i * 4;
+        let r = 13, g = 25, b = 34;
+        if (!solid[k]) {
+          const d = dye[k], sp = Math.min(1.6, Math.hypot(ux[k], uy[k]) / u0);
+          const base = 0.25 + 0.75 * d; r += 46 * base * sp; g += 58 * base * sp; b += 66 * base * sp;
+          if (i > 3 && i < NX - 7 && j > 5 && j < NY - 6) {
+            const w = (uy[k + 1] - uy[k - 1] - ux[k + NX] + ux[k - NX]) * 0.5 * sc, t = Math.min(1, Math.abs(w)), a = t * t * (3 - 2 * t);
+            if (w > 0) { r += (255 - r) * a; g += (150 - g) * a; b += (60 - b) * a; } else { r += (60 - r) * a; g += (200 - g) * a; b += (255 - b) * a; }
+          }
+        }
+        px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
+      }
+    }
+  }
+  const api = { create, reset, setPlate, step, advectDye, render };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FlowSlice = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>
+/* The 2D flow slice on the graphics chip: the same lattice Boltzmann scheme as lbm.js (D2Q9, BGK, Smagorinsky,
+   half-way bounce-back), one fragment-shader pass per time step, 32-bit float textures. Grid x downstream, y up.
+   GpuFlow.create() returns null when WebGL 2 with float render targets is unavailable; the page then uses lbm.js. */
+(function (root) {
+  'use strict';
+  const VS = `#version 300 es
+void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+  const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; precision highp usampler2D;
+`;
+  // textures: F0 = (f0,f1,f2,f3), F1 = (f4,f5,f6,f7), F2 = (f8,-,-,-), M = (ux, uy, rho, -).
+  // SOL bit 0: this cell is wall; bit q (1..8): the neighbour that direction q arrives from is wall.
+  const STEP = HEAD + `
+uniform sampler2D F0, F1, F2; uniform usampler2D SOL; uniform float tau, u0; uniform ivec2 size;
+layout(location=0) out vec4 O0; layout(location=1) out vec4 O1; layout(location=2) out vec4 O2; layout(location=3) out vec4 OM;
+void eq(float rho, float u, float v, out float e[9]) {
+  float usq = 1.5 * (u * u + v * v), r9 = rho / 9.0, r36 = rho / 36.0, a = u + v, b = u - v;
+  e[0] = 4.0 * r9 * (1.0 - usq);
+  e[1] = r9 * (1.0 + 3.0 * u + 4.5 * u * u - usq); e[3] = r9 * (1.0 - 3.0 * u + 4.5 * u * u - usq);
+  e[2] = r9 * (1.0 + 3.0 * v + 4.5 * v * v - usq); e[4] = r9 * (1.0 - 3.0 * v + 4.5 * v * v - usq);
+  e[5] = r36 * (1.0 + 3.0 * a + 4.5 * a * a - usq); e[7] = r36 * (1.0 - 3.0 * a + 4.5 * a * a - usq);
+  e[8] = r36 * (1.0 + 3.0 * b + 4.5 * b * b - usq); e[6] = r36 * (1.0 - 3.0 * b + 4.5 * b * b - usq);
+}
+void put(float f[9], float u, float v, float rho) { O0 = vec4(f[0], f[1], f[2], f[3]); O1 = vec4(f[4], f[5], f[6], f[7]); O2 = vec4(f[8], 0.0, 0.0, 1.0); OM = vec4(u, v, rho, 1.0); }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); float f[9]; float e[9];
+  if (p.x == 0 || p.y == 0 || p.y == size.y - 1) { eq(1.0, u0, 0.0, e); put(e, u0, 0.0, 1.0); return; }   // free stream
+  if (p.x == size.x - 1) p.x -= 1;                                                                          // outlet copies its neighbour
+  uint m = texelFetch(SOL, p, 0).r;
+  if ((m & 1u) != 0u) { eq(1.0, 0.0, 0.0, e); put(e, 0.0, 0.0, 1.0); return; }                              // wall cells wait at rest
+  vec4 a0 = texelFetch(F0, p, 0), a1 = texelFetch(F1, p, 0); float a8 = texelFetch(F2, p, 0).r;
+  f[0] = a0.x;
+  f[1] = (m & 2u) != 0u ? a0.w : texelFetch(F0, p + ivec2(-1, 0), 0).y;
+  f[2] = (m & 4u) != 0u ? a1.x : texelFetch(F0, p + ivec2(0, -1), 0).z;
+  f[3] = (m & 8u) != 0u ? a0.y : texelFetch(F0, p + ivec2(1, 0), 0).w;
+  f[4] = (m & 16u) != 0u ? a0.z : texelFetch(F1, p + ivec2(0, 1), 0).x;
+  f[5] = (m & 32u) != 0u ? a1.w : texelFetch(F1, p + ivec2(-1, -1), 0).y;
+  f[6] = (m & 64u) != 0u ? a8 : texelFetch(F1, p + ivec2(1, -1), 0).z;
+  f[7] = (m & 128u) != 0u ? a1.y : texelFetch(F1, p + ivec2(1, 1), 0).w;
+  f[8] = (m & 256u) != 0u ? a1.z : texelFetch(F2, p + ivec2(-1, 1), 0).x;
+  float rho = f[0] + f[1] + f[2] + f[3] + f[4] + f[5] + f[6] + f[7] + f[8];
+  float u = (f[1] - f[3] + f[5] - f[6] - f[7] + f[8]) / rho, v = (f[2] - f[4] + f[5] + f[6] - f[7] - f[8]) / rho;
+  eq(rho, u, v, e);
+  float n1 = f[1] - e[1], n2 = f[2] - e[2], n3 = f[3] - e[3], n4 = f[4] - e[4], n5 = f[5] - e[5], n6 = f[6] - e[6], n7 = f[7] - e[7], n8 = f[8] - e[8];
+  float pxx = n1 + n3 + n5 + n6 + n7 + n8, pyy = n2 + n4 + n5 + n6 + n7 + n8, pxy = n5 - n6 + n7 - n8;
+  float Q = sqrt(pxx * pxx + pyy * pyy + 2.0 * pxy * pxy);
+  float om = 2.0 / (tau + sqrt(tau * tau + 0.65 * Q / rho));                                                // Smagorinsky, C = 0.16
+  for (int q = 0; q < 9; q++) f[q] -= om * (f[q] - e[q]);
+  put(f, u, v, rho);
+}`;
+  const DYE = HEAD + `
+uniform sampler2D D, M; uniform usampler2D SOL; uniform float dt; uniform ivec2 size; out vec4 o;
+float stripe(int j, float band) { return mod(float(j), band) < band * 0.36 ? 1.0 : 0.0; }
+uniform float band;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if ((texelFetch(SOL, p, 0).r & 1u) != 0u) { o = vec4(0.0); return; }
+  if (p.x == 0) { o = vec4(stripe(p.y, band)); return; }
+  vec2 u = texelFetch(M, p, 0).xy, x = clamp(gl_FragCoord.xy - u * dt, vec2(0.5), vec2(size) - 0.5);
+  o = texture(D, x / vec2(size));
+}`;
+  const SHOW = HEAD + `
+uniform sampler2D D, M; uniform usampler2D SOL; uniform float sc, u0; uniform ivec2 size; out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); vec3 c = vec3(13.0, 25.0, 34.0) / 255.0;
+  if ((texelFetch(SOL, p, 0).r & 1u) == 0u) {
+    vec2 u = texelFetch(M, p, 0).xy; float d = texelFetch(D, p, 0).r, sp = min(1.6, length(u) / u0), base = 0.25 + 0.75 * d;
+    c += vec3(46.0, 58.0, 66.0) / 255.0 * base * sp;
+    ivec2 e = size / 24;
+    if (p.x > e.x / 2 && p.x < size.x - e.x && p.y > e.y && p.y < size.y - e.y) {
+      float w = (texelFetch(M, p + ivec2(1, 0), 0).y - texelFetch(M, p - ivec2(1, 0), 0).y - texelFetch(M, p + ivec2(0, 1), 0).x + texelFetch(M, p - ivec2(0, 1), 0).x) * 0.5 * sc;
+      float t = min(1.0, abs(w)), a = t * t * (3.0 - 2.0 * t);
+      c = mix(c, w > 0.0 ? vec3(1.0, 0.588, 0.235) : vec3(0.235, 0.784, 1.0), a);
+    }
+  }
+  o = vec4(c, 1.0);
+}`;
+
+  function create(NX, NY, u0) {
+    const canvas = document.createElement('canvas'); canvas.width = NX; canvas.height = NY;
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+    const prog = fs => {
+      const p = gl.createProgram();
+      for (const [t, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
+      gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
+      return { p, u };
+    };
+    const tex = (ifmt, fmt, type, filter, data) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, NX, NY, 0, fmt, type, data || null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t;
+    };
+    let pStep, pDye, pShow;
+    try { pStep = prog(STEP); pDye = prog(DYE); pShow = prog(SHOW); } catch (e) { console.warn('GPU flow slice unavailable:', e.message); return null; }
+    const mk = () => { const t = [0, 1, 2, 3].map(() => tex(gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST)), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); t.forEach((x, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, x, 0)); return { t, fb }; };
+    const mkD = () => { const t = tex(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, fb }; };
+    let A = mk(), B = mk(), DA = mkD(), DB = mkD();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, DA.fb); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const sol = tex(gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, gl.NEAREST, new Uint16Array(NX * NY));
+    const band = Math.round(NY / 7.7), N = NX * NY, CX = [0, 1, 0, -1, 0, 1, -1, -1, 1], CY = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+    const s = { canvas, NX, NY, u0, tau: 0.51, lost: false, steps: 0 };
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); s.lost = true; });
+    const bind = (unit, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
+    const draw = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.viewport(0, 0, NX, NY);
+
+    s.reset = () => {
+      const w = [4 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 36, 1 / 36, 1 / 36, 1 / 36], fe = w.map((wt, q) => { const cu = 3 * CX[q] * u0; return wt * (1 + cu + 0.5 * cu * cu - 1.5 * u0 * u0); });
+      const fill = v => { const a = new Float32Array(N * 4); for (let i = 0; i < N; i++) { a[4 * i] = v[0]; a[4 * i + 1] = v[1]; a[4 * i + 2] = v[2]; a[4 * i + 3] = v[3]; } return a; };
+      const d = [fill(fe.slice(0, 4)), fill(fe.slice(4, 8)), fill([fe[8], 0, 0, 1]), fill([u0, 0, 1, 1])];
+      for (const S of [A, B]) S.t.forEach((t, i) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.FLOAT, d[i]); });
+      const dd = new Float32Array(N * 4); for (let j = 0; j < NY; j++) { const v = (j % band) < band * 0.36 ? 1 : 0; for (let i = 0; i < NX; i++) dd.fill(v, 4 * (j * NX + i), 4 * (j * NX + i) + 4); }
+      for (const S of [DA, DB]) { gl.bindTexture(gl.TEXTURE_2D, S.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.FLOAT, dd); }
+      s.steps = 0;
+    };
+    s.setPlate = (segs, half) => {
+      const m = new Uint8Array(N), out = new Uint16Array(N);
+      for (const sg of segs) {
+        const ax = sg[0][0], ay = sg[0][1], bx = sg[1][0], by = sg[1][1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+        const i0 = Math.max(1, Math.floor(Math.min(ax, bx) - half - 1)), i1 = Math.min(NX - 2, Math.ceil(Math.max(ax, bx) + half + 1));
+        const j0 = Math.max(1, Math.floor(Math.min(ay, by) - half - 1)), j1 = Math.min(NY - 2, Math.ceil(Math.max(ay, by) + half + 1));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          let t = ((i - ax) * dx + (j - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const ex = i - ax - t * dx, ey = j - ay - t * dy; if (ex * ex + ey * ey <= half * half) m[j * NX + i] = 1;
+        }
+      }
+      for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) { const k = j * NX + i; let b = m[k]; for (let q = 1; q < 9; q++) if (m[k - CX[q] - CY[q] * NX]) b |= 1 << q; out[k] = b; }
+      gl.bindTexture(gl.TEXTURE_2D, sol); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RED_INTEGER, gl.UNSIGNED_SHORT, out);
+    };
+    s.step = n => {
+      gl.useProgram(pStep.p); gl.uniform1i(pStep.u.F0, 0); gl.uniform1i(pStep.u.F1, 1); gl.uniform1i(pStep.u.F2, 2); gl.uniform1i(pStep.u.SOL, 3);
+      gl.uniform1f(pStep.u.tau, s.tau); gl.uniform1f(pStep.u.u0, u0); gl.uniform2i(pStep.u.size, NX, NY); bind(3, sol);
+      for (let i = 0; i < n; i++) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, B.fb); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3]);
+        bind(0, A.t[0]); bind(1, A.t[1]); bind(2, A.t[2]); draw(); const t = A; A = B; B = t;
+      }
+      s.steps += n;
+    };
+    s.advectDye = dt => {
+      gl.useProgram(pDye.p); gl.bindFramebuffer(gl.FRAMEBUFFER, DB.fb); gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      bind(0, DA.t); bind(1, A.t[3]); bind(3, sol); gl.uniform1i(pDye.u.D, 0); gl.uniform1i(pDye.u.M, 1); gl.uniform1i(pDye.u.SOL, 3);
+      gl.uniform1f(pDye.u.dt, dt); gl.uniform1f(pDye.u.band, band); gl.uniform2i(pDye.u.size, NX, NY); draw(); const t = DA; DA = DB; DB = t;
+    };
+    s.render = chord => {
+      gl.useProgram(pShow.p); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.drawBuffers([gl.BACK]);
+      bind(0, DA.t); bind(1, A.t[3]); bind(3, sol); gl.uniform1i(pShow.u.D, 0); gl.uniform1i(pShow.u.M, 1); gl.uniform1i(pShow.u.SOL, 3);
+      gl.uniform1f(pShow.u.sc, chord / u0 / 9); gl.uniform1f(pShow.u.u0, u0); gl.uniform2i(pShow.u.size, NX, NY); draw();
+    };
+    const px = new Float32Array(4);
+    s.sample = (i, j) => { gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.readBuffer(gl.COLOR_ATTACHMENT3); gl.readPixels(i, j, 1, 1, gl.RGBA, gl.FLOAT, px); return [px[0], px[1], px[2]]; };
+    s.finite = () => { const a = s.sample(NX - 3, NY >> 1), b = s.sample(NX >> 1, NY >> 1); return isFinite(a[0] + a[1] + a[2] + b[0] + b[1] + b[2]); };
+    s.reset(); s.setPlate([], 0.75);
+    return gl.getError() === gl.NO_ERROR ? s : null;
+  }
+  root.GpuFlow = { create };
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>
+/* WebGL 2 renderer for the 3D tunnel view: lit, depth-sorted paper model with a floor shadow,
+   and smoke drawn as glowing streaks. Coordinates are the tunnel frame: X downstream, Y across, Z up (metres).
+   View3D.create(canvas) returns null when WebGL 2 is unavailable; the page then draws the view in 2D. */
+(function (root) {
+  'use strict';
+  const MESH_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec4 aCol;
+uniform mat4 uVP; uniform float uShadow, uFloor; out vec3 vN; out vec4 vC; out vec3 vP;
+void main(){ vec3 p = aPos; if (uShadow > 0.5) p.z = uFloor; vN = aNorm; vC = aCol; vP = p; gl_Position = uVP * vec4(p, 1.0); }`;
+  const MESH_FS = `#version 300 es
+precision highp float; in vec3 vN; in vec4 vC; in vec3 vP; uniform float uShadow; uniform vec3 uEye; out vec4 o;
+void main(){
+  if (uShadow > 0.5) { o = vec4(0.0, 0.0, 0.0, 0.34); return; }
+  vec3 n = normalize(vN), v = normalize(uEye - vP); if (dot(n, v) < 0.0) n = -n;          // paper is lit on whichever side faces the eye
+  vec3 L = normalize(vec3(-0.35, -0.45, 0.82)); float d = max(dot(n, L), 0.0), back = max(dot(n, -L), 0.0);
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+  vec3 c = vC.rgb * (0.42 + 0.62 * d + 0.16 * back) + vec3(0.10, 0.13, 0.16) * rim;
+  o = vec4(c, vC.a);
+}`;
+  const LINE_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aCol; uniform mat4 uVP; uniform float uSize; out vec4 vC;
+void main(){ vC = aCol; gl_Position = uVP * vec4(aPos, 1.0); gl_PointSize = uSize / gl_Position.w; }`;
+  const LINE_FS = `#version 300 es
+precision highp float; in vec4 vC; uniform float uPoint; out vec4 o;
+void main(){ float a = vC.a; if (uPoint > 0.5) { float r = length(gl_PointCoord - 0.5) * 2.0; a *= smoothstep(1.0, 0.1, r); } o = vec4(vC.rgb * a, a); }`;
+
+  function create(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, premultipliedAlpha: true });
+    if (!gl) return null;
+    const prog = (vs, fs) => {
+      const p = gl.createProgram();
+      for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
+      gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
+      return { p, u };
+    };
+    let pm, pl;
+    try { pm = prog(MESH_VS, MESH_FS); pl = prog(LINE_VS, LINE_FS); } catch (e) { console.warn('3D view falls back to 2D:', e.message); return null; }
+    const slots = {};
+    const slot = (name, stride) => slots[name] || (slots[name] = (() => {
+      const vao = gl.createVertexArray(), buf = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      const B = 4 * stride;
+      if (stride === 10) { gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, B, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, B, 12); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, B, 24); }
+      else { gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, B, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, B, 12); }
+      gl.bindVertexArray(null); return { vao, buf, n: 0, stride };
+    })());
+    const v = { lost: false, VP: new Float32Array(16), eye: [0, 0, 0] };
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); v.lost = true; });
+    /* meshes: 10 floats per vertex (position, normal, rgba). lines and points: 7 floats (position, rgba). */
+    v.set = (name, data, stride, dynamic) => { const s = slot(name, stride); gl.bindBuffer(gl.ARRAY_BUFFER, s.buf); gl.bufferData(gl.ARRAY_BUFFER, data, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW); s.n = data.length / stride; };
+
+    v.camera = (W, H, yawDeg, pitchDeg, dist, target) => {
+      const yw = yawDeg * Math.PI / 180, ph = pitchDeg * Math.PI / 180, cy = Math.cos(yw), sy = Math.sin(yw), cp = Math.cos(ph), sp = Math.sin(ph);
+      // view rows: right, up, away-from-eye
+      const R = [cy, -sy, 0], U = [sy * sp, cy * sp, cp], Fw = [sy * cp, cy * cp, -sp];
+      const f = 1 / Math.tan(14 * Math.PI / 180), asp = W / H, near = dist * 0.05, far = dist * 12, A = (far + near) / (near - far), Bq = 2 * far * near / (near - far);
+      const t = target, tx = -(R[0] * t[0] + R[1] * t[1] + R[2] * t[2]), ty = -(U[0] * t[0] + U[1] * t[1] + U[2] * t[2]), tz = -(Fw[0] * t[0] + Fw[1] * t[1] + Fw[2] * t[2]) + dist;   // tz: distance in front of the eye, minus Fw·p
+      // clip = P * [R; U; -Fw] (p - target) with the eye `dist` back along Fw
+      const m = v.VP, fx = f / asp;
+      m[0] = fx * R[0]; m[4] = fx * R[1]; m[8] = fx * R[2]; m[12] = fx * tx;
+      m[1] = f * U[0]; m[5] = f * U[1]; m[9] = f * U[2]; m[13] = f * ty;
+      m[2] = -A * Fw[0]; m[6] = -A * Fw[1]; m[10] = -A * Fw[2]; m[14] = -A * tz + Bq;
+      m[3] = Fw[0]; m[7] = Fw[1]; m[11] = Fw[2]; m[15] = tz;
+      v.eye = [t[0] - Fw[0] * dist, t[1] - Fw[1] * dist, t[2] - Fw[2] * dist]; v.W = W; v.H = H;
+    };
+    v.project = (X, Y, Z) => {
+      const m = v.VP, w = m[3] * X + m[7] * Y + m[11] * Z + m[15];
+      return [(0.5 + 0.5 * (m[0] * X + m[4] * Y + m[8] * Z + m[12]) / w) * v.W, (0.5 - 0.5 * (m[1] * X + m[5] * Y + m[9] * Z + m[13]) / w) * v.H, w];
+    };
+    const mesh = (name, shadow) => { const s = slots[name]; if (!s || !s.n) return; gl.uniform1f(pm.u.uShadow, shadow ? 1 : 0); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.n); };
+    const lines = (name, mode, size) => { const s = slots[name]; if (!s || !s.n) return; gl.uniform1f(pl.u.uPoint, mode === gl.POINTS ? 1 : 0); gl.uniform1f(pl.u.uSize, size || 1); gl.bindVertexArray(s.vao); gl.drawArrays(mode, 0, s.n); };
+
+    v.render = (o) => {
+      const W = canvas.width, H = canvas.height;
+      gl.viewport(0, 0, W, H); gl.clearColor(13 / 255, 25 / 255, 34 / 255, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      // floor grid
+      gl.useProgram(pl.p); gl.uniformMatrix4fv(pl.u.uVP, false, v.VP); gl.depthMask(false); lines('grid', gl.LINES);
+      // shadow on the floor: depth writes stop overlapping sheets from darkening it twice
+      gl.useProgram(pm.p); gl.uniformMatrix4fv(pm.u.uVP, false, v.VP); gl.uniform1f(pm.u.uFloor, o.floorZ); gl.uniform3fv(pm.u.uEye, v.eye);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true); mesh('solid', true); mesh('glass', true);
+      // paper
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); mesh('solid', false); gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.useProgram(pl.p); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); lines('edges', gl.LINES);
+      gl.useProgram(pm.p); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); mesh('glass', false);
+      // smoke: faint path lines, then bright streaks and heads, all additive
+      gl.useProgram(pl.p); gl.blendFunc(gl.ONE, gl.ONE); lines('ribbons', gl.LINES); lines('heads', gl.POINTS, o.pointSize);
+      gl.depthMask(true); gl.bindVertexArray(null);
+    };
+    return v;
+  }
+  root.View3D = { create };
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>
+'use strict';
+const S = PaperSim, DEG = S.DEG, $ = id => document.getElementById(id);
+const NC = 6, NS = 12;
+let st = { paper: 'letter', gsm: 80, design: 'dart', tips: 0, pods: 0, tipFrac: 18, tab: 0, dihedral: 8, ballast: 0, alpha: 6, speed: 5, mode: 's', yaw: -38, pitch: 24, zoom: 1 };
+let g, lat, pol, polKey = '', res, trimR, lines = [], newLines = [], queue = [], lineKey = '', dirty = true, heavyAt = 0, heavyDue = true, chartsAt = 0, busy = 0;
+
+// ---------- controls ----------
+const dWrap = $('designs');
+Object.keys(S.DESIGNS).forEach((k, i) => {
+  const l = document.createElement('label');
+  l.innerHTML = `<input type="radio" name="design" id="design${i}" value="${k}">${S.DESIGNS[k].name}`;
+  dWrap.appendChild(l);
+});
+const sliders = ['alpha', 'speed', 'tipFrac', 'tab', 'dihedral', 'ballast'];
+function syncInputs() {
+  $('paper').value = st.paper; $('gsm').value = String(st.gsm);
+  document.querySelectorAll('input[name=design]').forEach(r => { r.checked = r.value === st.design; });
+  document.querySelectorAll('input[name=tips]').forEach(r => { r.checked = +r.value === st.tips; });
+  document.querySelectorAll('input[name=pods]').forEach(r => { r.checked = +r.value === (st.pods | 0); });
+  sliders.forEach(k => { $(k).value = st[k]; });
+  for (const k of ['s', 'p', 'l']) $('mode' + k.toUpperCase()).setAttribute('aria-pressed', st.mode === k);
+  view.style.cursor = st.mode === 's' ? 'default' : 'grab'; view.classList.toggle('slice', st.mode === 's');
+  $('gl').style.display = v3 && st.mode !== 's' ? 'block' : 'none';
+  if (slice.gpu) slice.gpu.canvas.style.display = st.mode === 's' ? 'block' : 'none';
+}
+function readInputs() {
+  st.paper = $('paper').value; st.gsm = +$('gsm').value;
+  st.design = document.querySelector('input[name=design]:checked').value;
+  st.tips = +document.querySelector('input[name=tips]:checked').value;
+  st.pods = +document.querySelector('input[name=pods]:checked').value;
+  sliders.forEach(k => { st[k] = +$(k).value; });
+  dirty = true;
+}
+document.addEventListener('input', readInputs);
+for (const k of ['s', 'p', 'l']) $('mode' + k.toUpperCase()).onclick = () => { const was = st.mode; st.mode = k; syncInputs(); if (g) { if (k === 's' && was !== 's') setSlice(true); rebuildScene(); readouts(); } };
+const fmt = (v, d) => { const t = v.toFixed(d); return +t === 0 ? t.replace('-', '') : t.replace('-', '−'); };
+
+// ---------- compute ----------
+function params() { return { paper: st.paper, design: st.design, gsm: st.gsm, tips: st.tips, pods: st.pods | 0, tipFrac: st.tipFrac / 100, dihedral: st.dihedral, ballast: st.ballast }; }
+function compute() {                    // cheap part, runs on every input
+  g = S.buildGeometry(params());
+  lat = S.buildLattice(g, NC, NS, st.tab);
+  res = S.addFriction(g, S.solve(g, lat, st.alpha), st.speed);
+  const key = JSON.stringify(params()) + st.tab;
+  if (!pol || heavyDue === true) heavy(); else if (key !== polKey) { heavyDue = 1; heavyAt = performance.now() + 160; } else chartsAt = performance.now() + 90;      // only the tunnel setting moved: redraw the chart markers once the slider rests
+  seedLines(); setSlice(false); rebuildScene(); readouts();
+}
+function heavy() {                      // polar sweep, trim and charts; deferred while a slider is moving
+  polKey = JSON.stringify(params()) + st.tab; pol = S.polar(g, NC, NS, st.tab); trimR = S.trim(g, pol); heavyDue = false;
+  drawCharts(); drawPlan();
+}
+function readouts() {
+  const W = g.mass * S.G, gf = f => f / S.G * 1000, d = g.des;
+  $('hudName').textContent = d.name;
+  $('hudSub').textContent = st.mode === 's'
+    ? `Side view, air solved along the centreline · simulated Re ${Math.round(slice.Re / 100) * 100} (real ${Math.round(slice.ReReal / 1000)}k) · ${slice.gpu ? '512 × 288 cells on the graphics chip' : '192 × 108 cells, script solver'}`
+    : `${g.paper.name} · ${fmt(g.mass * 1000, 1)} g · span ${Math.round(g.projSpan * 1000)} mm · Re ${Math.round(res.Re / 1000)}k`;
+  $('dNote').textContent = d.note;
+  $('dSteps').innerHTML = d.steps.map(s => `<li>${s}</li>`).join('');
+  $('alphaO').textContent = fmt(st.alpha, 1) + '°'; $('speedO').textContent = fmt(st.speed, 1) + ' m/s';
+  $('tipFracO').textContent = st.tips ? st.tipFrac + '%' : 'off'; $('tabO').textContent = fmt(st.tab, 1) + '°';
+  $('dihedralO').textContent = fmt(st.dihedral, 0) + '°'; $('ballastO').textContent = fmt(st.ballast, 1) + ' g';
+  $('rLift').textContent = fmt(gf(res.lift), 2) + ' g';
+  $('rLiftS').textContent = `${fmt(res.lift / W * 100, 0)}% of weight · CL ${fmt(res.CL, 3)}`;
+  view.setAttribute('aria-label', `${st.mode === 's' ? 'Flow around a side-on cut through the wing of the' : '3D view of the'} ${d.name} at ${fmt(st.alpha, 1)} degrees, lift ${fmt(gf(res.lift), 2)} grams, drag ${fmt(gf(res.drag), 2)} grams`);
+  $('rDrag').textContent = fmt(gf(res.drag), 2) + ' g';
+  $('rDragS').textContent = `CD ${fmt(res.CD, 4)} · friction ${fmt(res.CD0, 4)}`;
+  $('rLD').textContent = fmt(res.LD, 2);
+  $('rLDS').textContent = res.LD > 0 ? `glide slope 1 in ${fmt(res.LD, 1)}` : res.CL < 0 ? 'lift points down' : 'no lift at this angle';
+  $('rCM').textContent = Math.abs(res.CM) < 0.0015 ? 'Balanced' : res.CM > 0 ? 'Nose up' : 'Nose down';
+  $('rCMS').textContent = `CM ${fmt(res.CM, 3)} · ${Math.abs(res.moment) >= 1e-3 ? fmt(res.moment * 1e3, 2) + ' mN·m' : fmt(res.moment * 1e6, 0) + ' µN·m'}`;
+  if (heavyDue) { legend(); return; }
+  const m = pol.margin * 100, chip = $('stabChip');
+  chip.className = 'chip ' + (m < -0.5 ? 'bad' : m < 3 ? 'warn' : 'ok');
+  chip.textContent = m < -0.5 ? 'Unstable' : m < 3 ? 'Marginal' : 'Stable';
+  $('stabText').textContent = `Centre of gravity ${fmt(Math.abs(pol.xnp - g.cg[0]) * 1000, 0)} mm ${m >= 0 ? 'ahead of' : 'behind'} the neutral point (static margin ${fmt(m, 1)}% of mean chord).`;
+  let t;
+  if (m < -0.5) t = 'With the weight behind the neutral point any nose-up disturbance grows, so it pitches up and tumbles. Add nose weight or choose a fold that stacks more paper at the front.';
+  else if (trimR) t = `Released by hand it settles at ${fmt(trimR.alpha, 1)}° and ${fmt(trimR.V, 1)} m/s, gliding ${fmt(trimR.glide, 1)} m forward per metre of height lost (sink rate ${fmt(trimR.sink, 2)} m/s). From a 2 m launch that is about ${fmt(trimR.glide * 2, 1)} m in still air.${trimR.alpha > 15 ? ' At this steep an angle a real sheet is partly stalled, so expect less; try less up-bend.' : ''}`;
+  else if (st.tab <= 0) t = 'A flat wing with this balance only settles at zero lift, so it dives. Bend the trailing edge up a few degrees to give it a gliding angle.';
+  else t = 'The trailing edge is bent up so far that the balance point is beyond 30°, past where this model applies. Expect a mushing stall. Use less up-bend.';
+  $('trimText').textContent = t;
+  legend();
+}
+function legend() {
+  if (st.mode === 's') { $('legend').innerHTML = '<span><i style="background:#3cc8ff;width:10px"></i><i style="background:#ff963c;width:10px"></i>Spinning air: thin layers on the wing are normal, blobs breaking away mean it is stalling</span><span><i style="background:#8fa1ad"></i>Smoke bands</span><span><i style="background:rgba(255,255,255,.3);height:10px;width:14px"></i>Fuselage' + (g && g.tips ? ', tip folds' : '') + (g && g.pod ? ', duct walls' : '') + ': edge-on to the air, outline only</span>'; return; }
+  $('legend').innerHTML = (st.mode === 'p'
+    ? '<span><i style="background:linear-gradient(90deg,#3f7fd0,#dfe6ea,#f0692a)"></i>Wing: pushing down → lifting</span>'
+    : '<span><i style="background:linear-gradient(90deg,#5b6c78,#fff)"></i>Wing: more paper layers</span>')
+    + '<span><i style="background:linear-gradient(90deg,#ffb04d,#cfdbe3,#55d0ff)"></i>Smoke: slow → fast air</span><span>Drag to rotate and tilt, pinch or scroll to zoom</span>';
+}
+
+// ---------- streamlines ----------
+function seedLines() {
+  const key = JSON.stringify(params()) + st.tab + '|' + st.alpha; if (key === lineKey) return; lineKey = key;
+  newLines = []; queue = [];
+  const a = st.alpha * DEG, zc = -g.xArea * Math.sin(a), b = g.projSpan / 2, X0 = -0.3 * g.len;
+  const ny = v3 ? 15 : 11, ys = []; for (let i = 0; i < ny; i++) ys.push((i / (ny - 1) * 2 - 1) * 1.22 * b);
+  ys.sort((p, q) => Math.abs(q) - Math.abs(p));
+  for (const y of ys) for (const dz of [0.055, -0.055]) queue.push([X0, y, zc + dz * g.len]);
+  if (v3) for (const sgn of [1, -1]) for (const f of [0.9, 0.97, 1.04]) for (const dz of [0.018, -0.018]) queue.push([X0, sgn * f * b, zc + dz * g.len]);   // extra smoke through the tip vortices
+}
+function trace(seed) {
+  const a = st.alpha * DEG, c = Math.cos(a), s = Math.sin(a), far = 40 * g.len, core2 = Math.pow(0.014 * g.len, 2), ds = 0.016 * g.len;
+  let x = seed[0] * c - seed[2] * s, y = seed[1], z = seed[0] * s + seed[2] * c, t = 0;
+  const v = [0, 0, 0], v2 = [0, 0, 0], pts = [];
+  for (let i = 0; i < 150; i++) {
+    S.velocity(lat, st.alpha, far, core2, x, y, z, v);
+    const sp = Math.hypot(v[0], v[1], v[2]) || 1e-6;
+    pts.push([x * c + z * s, y, -x * s + z * c, sp, t]);
+    S.velocity(lat, st.alpha, far, core2, x + 0.5 * ds * v[0] / sp, y + 0.5 * ds * v[1] / sp, z + 0.5 * ds * v[2] / sp, v2);
+    const s2 = Math.hypot(v2[0], v2[1], v2[2]) || 1e-6;
+    x += ds * v2[0] / s2; y += ds * v2[1] / s2; z += ds * v2[2] / s2; t += ds / s2;
+    if (x * c + z * s > 1.75 * g.len) break;
+  }
+  return pts;
+}
+
+// ---------- 2D flow slice (lattice Boltzmann) ----------
+// Runs on the graphics chip at 512 × 288 cells when WebGL 2 float textures are available, otherwise in script at 192 × 108.
+const U0 = 0.06;
+let GX = 192, GY = 108, sliceCv, sliceCtx, sliceImg;
+const slice = { gpu: null, s: null, segs: [], Re: 0, ReReal: 0, settle: 0, q: 1, hist: [], busy: 0, spf: 30, dt: 16, last: 0, frames: 0, slow: 0 };
+try { slice.gpu = GpuFlow.create(512, 288, U0); } catch (e) { slice.gpu = null; }
+if (slice.gpu) { GX = 512; GY = 288; slice.gpu.canvas.id = 'sliceGl'; slice.gpu.canvas.setAttribute('aria-hidden', 'true'); $('gl').after(slice.gpu.canvas); } else useCpuSlice();
+function useCpuSlice() {
+  if (slice.gpu) slice.gpu.canvas.remove();
+  slice.gpu = null; GX = 192; GY = 108; slice.s = FlowSlice.create(GX, GY, U0);
+  sliceCv = document.createElement('canvas'); sliceCv.width = GX; sliceCv.height = GY; sliceCtx = sliceCv.getContext('2d'); sliceImg = sliceCtx.createImageData(GX, GY);
+}
+function sliceRestart() { if (slice.gpu) { slice.gpu.reset(); slice.gpu.setPlate(slice.segs, 0.75); } else { FlowSlice.reset(slice.s); FlowSlice.setPlate(slice.s, slice.segs, 0.75); } slice.settle = 0; }
+function setSlice(entering) {
+  // cut along the plane just off the centreline (through the middle of an engine duct when there is one)
+  const e = g.pod, n = e ? e.d / 2 : 0.03 * g.b2, r = S.xRange(g.wing, n) || [0, g.len], cm = r[1] - r[0], k = 0.42 * GX / g.len, c = cm * k;
+  const a = st.alpha * DEG, ca = Math.cos(a), sa = Math.sin(a), px = 0.4 * GX, py = 0.52 * GY;
+  const G = (x, z) => { const u = (x - g.len / 2) * k, v = z * k; return [px + u * ca + v * sa, py - u * sa + v * ca]; };   // body (x aft, z up) -> grid
+  const xh = r[0] + cm * 5 / 6, t = st.tab * DEG, te = G(xh + cm / 6 * Math.cos(t), cm / 6 * Math.sin(t));
+  slice.segs = e ? [[G(r[0], 0), G(e.x0, 0)], [G(e.x0, -e.d), G(e.x1, -e.d)], [G(e.x1, 0), G(xh, 0)], [G(xh, 0), te]] : [[G(r[0], 0), G(xh, 0)], [G(xh, 0), te]];
+  slice.G = G; slice.chord = c;
+  slice.ReReal = st.speed * cm / S.NU; slice.Re = Math.min(slice.ReReal, 30 * c);
+  (slice.gpu || slice.s).tau = 0.5 + 3 * U0 * c / slice.Re;
+  // the solver only runs while the slice is on screen, so restart it after changes made elsewhere or a new wing shape
+  const shape = st.design + st.paper + (st.pods | 0);
+  if (st.mode !== 's') { slice.stale = true; return; }
+  const fresh = slice.stale || shape !== slice.shape;
+  slice.stale = false; slice.shape = shape;
+  if (fresh) sliceRestart(); else if (slice.gpu) slice.gpu.setPlate(slice.segs, 0.75); else FlowSlice.setPlate(slice.s, slice.segs, 0.75);
+  slice.settle = 0;
+}
+function drawSlice(now) {
+  fit(view); const W = view.width, H = view.height, ctx = vx;
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  if (slice.gpu && slice.gpu.lost) { useCpuSlice(); setSlice(true); sliceRestart(); readouts(); }
+  const run = !reduce || slice.settle < (slice.gpu ? 12000 : 4000);
+  let src;
+  if (slice.gpu) {
+    const gp = slice.gpu;
+    if (run) {
+      // The solve advances a fixed number of steps per second of real time (set by the airspeed), however often the
+      // browser draws a frame: phones often hold an embedded page to 30 frames a second. The load factor q only
+      // drops when frames take clearly longer than the shortest recent one, i.e. when the graphics chip is behind.
+      const dt = Math.min(100, now - slice.last || 16); slice.last = now;
+      const own = Math.max(4, dt - slice.busy); slice.busy = busy; busy = 0;        // leave out time this page spent recomputing for a slider, which is not the graphics chip's doing
+      slice.dt += 0.2 * (own - slice.dt);
+      slice.hist.push(own); if (slice.hist.length > 45) slice.hist.shift();
+      const ref = Math.min(...slice.hist);
+      if (slice.dt > 1.6 * ref || slice.dt > 55) slice.q = Math.max(0.12, slice.q * 0.92); else slice.q = Math.min(1, slice.q + 0.04);
+      if (slice.dt > 55 && slice.q <= 0.13) { if (++slice.slow > 240) { useCpuSlice(); setSlice(true); sliceRestart(); readouts(); return; } } else slice.slow = 0;   // graphics too slow: use the script solver
+      const n = Math.max(2, Math.min(90, Math.round(1440 * st.speed / 5 * slice.q * dt / 1000)));
+      gp.step(n); gp.advectDye(n); slice.settle += n;
+      if (++slice.frames % 300 === 0 && !gp.finite()) sliceRestart();         // occasional check that the solve has not diverged (reading back from the GPU is slow, so it is rare)
+    }
+    gp.render(slice.chord); src = null;                                      // the GPU canvas is on the page itself, under this overlay
+  } else {
+    const s = slice.s;
+    if (run) {
+      const t0 = performance.now(); let n = 0;
+      const cap = reduce ? 60 : Math.max(1, Math.min(20, Math.round(8 * st.speed / 5)));
+      do { FlowSlice.step(s, 1); n++; } while (n < cap && performance.now() - t0 < (reduce ? 30 : 9));
+      FlowSlice.advectDye(s, n); slice.settle += n;
+      let chk = 0; for (let i = 0; i < s.N; i += 3) chk += s.ux[i];
+      if (!isFinite(chk)) sliceRestart();
+    }
+    FlowSlice.render(s, sliceImg.data, slice.chord); sliceCtx.putImageData(sliceImg, 0, 0); src = sliceCv;
+  }
+  const k = Math.min(W / GX, H / GY), ox = (W - GX * k) / 2, oy = (H - GY * k) / 2;
+  if (src) { ctx.fillStyle = '#0d1922'; ctx.fillRect(0, 0, W, H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(src, ox, oy, GX * k, GY * k); }
+  else ctx.clearRect(0, 0, W, H);
+  const P = q => [ox + (q[0] + 0.5) * k, oy + (GY - 0.5 - q[1]) * k], dpr = W / (view.clientWidth || W), fs = Math.round(12 * dpr);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  // parts that lie edge-on to this view: drawn as pale outlines, not obstacles in the flow
+  const ghost = [];
+  for (const pc of g.keel) ghost.push(pc.pts.map(q => slice.G(q[0], q[1])));
+  if (g.tips) { const z0 = g.nt * Math.sin(g.dih), sl = Math.sin(g.dih + g.tips * 90 * DEG); for (const pc of g.wing) { const t = clipN(pc.pts, g.nt, 1); if (t) ghost.push(t.map(q => slice.G(q[0], z0 + (q[1] - g.nt) * sl))); } }
+  if (g.pod) ghost.push([[g.pod.x0, 0], [g.pod.x1, 0], [g.pod.x1, -g.pod.d], [g.pod.x0, -g.pod.d]].map(q => slice.G(q[0], q[1])));
+  ctx.beginPath(); for (const gp of ghost) { gp.forEach((q, i) => { const p = P(q); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }); ctx.closePath(); }
+  ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fill('nonzero'); ctx.strokeStyle = 'rgba(255,255,255,.38)'; ctx.lineWidth = dpr; ctx.stroke();
+  for (const [col, wd] of [['#0d1922', Math.max(2.2 * k, 2.2 * dpr) + 3 * dpr], ['#ffffff', Math.max(2.2 * k, 2.2 * dpr)]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.beginPath();
+    for (const sg of slice.segs) { const p = P(sg[0]), q = P(sg[1]); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); } ctx.stroke();
+  }
+  const text = (t, x, y, align) => { ctx.font = `600 ${fs}px "IBM Plex Sans",sans-serif`; ctx.textAlign = align; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#0d1922'; ctx.strokeText(t, x, y); ctx.fillStyle = '#f4f7f9'; ctx.fillText(t, x, y); };
+  const ay = oy + GY * k - 12 * dpr, ax = ox + 10 * dpr;
+  ctx.strokeStyle = ctx.fillStyle = '#f4f7f9'; ctx.lineWidth = 1.6 * dpr; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + 26 * dpr, ay); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(ax + 32 * dpr, ay); ctx.lineTo(ax + 24 * dpr, ay - 4 * dpr); ctx.lineTo(ax + 24 * dpr, ay + 4 * dpr); ctx.closePath(); ctx.fill();
+  text('Air', ax + 38 * dpr, ay + fs * 0.35, 'left'); ctx.textAlign = 'left';
+}
+
+// ---------- 3D view ----------
+const view = $('view'), vx = view.getContext('2d');
+function fit(cv) {
+  const r = cv.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (w && h && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; return true; }
+  return false;
+}
+let drag = null;
+const ptrs = new Map(); let pinch = null;
+const pDist = () => { const p = [...ptrs.values()]; return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+const clampZoom = z => Math.max(0.5, Math.min(3.5, z));
+view.addEventListener('pointerdown', e => {
+  if (st.mode === 's') return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); view.setPointerCapture(e.pointerId); view.style.cursor = 'grabbing';
+  if (ptrs.size === 2) { pinch = { d: pDist(), zoom: st.zoom }; drag = null; } else drag = { x: e.clientX, y: e.clientY, yaw: st.yaw, pitch: st.pitch };
+});
+view.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && ptrs.size === 2) st.zoom = clampZoom(pinch.zoom * pDist() / (pinch.d || 1));
+  else if (drag) { st.yaw = drag.yaw + (e.clientX - drag.x) * 0.45; st.pitch = Math.max(-80, Math.min(88, drag.pitch + (e.clientY - drag.y) * 0.35)); }
+});
+const endDrag = e => { ptrs.delete(e.pointerId); pinch = null; drag = null; view.style.cursor = st.mode === 's' ? 'default' : 'grab'; };
+view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
+view.addEventListener('wheel', e => { if (st.mode === 's') return; e.preventDefault(); st.zoom = clampZoom(st.zoom * Math.exp(-e.deltaY * 0.0012)); }, { passive: false });
+view.addEventListener('keydown', e => { if (st.mode === 's') return; const k = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] }[e.key]; if (k) { st.yaw += k[0]; st.pitch = Math.max(-80, Math.min(88, st.pitch + k[1])); e.preventDefault(); } });
+view.tabIndex = 0; view.setAttribute('role', 'img');
+
+const SMOKE = ['#ffa63d', '#f5b76a', '#e6c79c', '#d5d6cf', '#c4dbe6', '#a3d8f0', '#7fd4f8', '#55d0ff'];
+function pressureColor(d) {
+  const t = Math.tanh(d / 0.6), mix = (a, b, u) => Math.round(a + (b - a) * u);
+  return t >= 0 ? `rgb(${mix(223, 240, t)},${mix(230, 105, t)},${mix(234, 42, t)})` : `rgb(${mix(223, 63, -t)},${mix(230, 127, -t)},${mix(234, 208, -t)})`;
+}
+function drawView(now) {
+  if (v3 && !v3.lost) { if (g) drawView3(now); return; }
+  fit(view);
+  const W = view.width, H = view.height, ctx = vx;
+  ctx.clearRect(0, 0, W, H);
+  if (!g) return;
+  const a = st.alpha * DEG, ca = Math.cos(a), sa = Math.sin(a), yw = st.yaw * DEG, ph = st.pitch * DEG;
+  const cy = Math.cos(yw), sy = Math.sin(yw), cp = Math.cos(ph), sp = Math.sin(ph);
+  const sc = Math.min(W / (1.75 * g.len), H / (1.2 * g.len)), cx0 = 0.6 * g.len, f = 6 * g.len;
+  const projD = (X, Y, Z) => {                       // tunnel frame -> screen
+    X -= cx0; const xr = X * cy - Y * sy, yr = X * sy + Y * cy, d = yr * cp - Z * sp, k = f / (f + d) * sc;
+    return [W / 2 + xr * k, H * 0.47 - (Z * cp + yr * sp) * k, d];
+  };
+  const proj = p => projD(p[0] * ca + p[2] * sa, p[1], -p[0] * sa + p[2] * ca);   // body frame -> screen
+  // tunnel floor
+  const zf = -0.42 * g.len; ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(140,170,190,.16)'; ctx.beginPath();
+  for (let i = 0; i <= 10; i++) { const X = (-0.5 + i * 0.25) * g.len, p = projD(X, -0.8 * g.len, zf), q = projD(X, 0.8 * g.len, zf); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+  for (let i = 0; i <= 8; i++) { const Y = (-0.8 + i * 0.2) * g.len, p = projD(-0.5 * g.len, Y, zf), q = projD(2 * g.len, Y, zf); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+  ctx.stroke();
+  const prim = [];
+  const addPoly = (pts3, fill, stroke, alpha) => { const p = pts3.map(proj); let d = 0; p.forEach(q => { d += q[2]; }); prim.push({ d: d / p.length, p, fill, stroke, alpha }); };
+  if (st.mode === 'p') {
+    for (const pn of lat.pan) { const col = pressureColor(pn.dcp); for (const sgn of [1, -1]) addPoly(pn.quad.map(q => [q[0], sgn * q[1], q[2]]), col, 'rgba(13,25,34,.35)', 1); }
+  } else {
+    const to3 = (q, sgn) => { const yz = g.span(q[1]); return [q[0], sgn * yz[0], yz[1]]; };
+    for (const pc of g.wing) {
+      const parts = g.tips ? [clipN(pc.pts, g.nt, -1), clipN(pc.pts, g.nt, 1)] : [pc.pts];
+      for (const pt of parts) if (pt) for (const sgn of [1, -1]) addPoly(pt.map(q => to3(q, sgn)), '#fff', 'rgba(255,255,255,.5)', 0.3);
+    }
+  }
+  for (const pc of g.keel) addPoly(pc.pts.map(q => [q[0], 0, q[1]]), st.mode === 'p' ? '#aebcc6' : '#fff', 'rgba(255,255,255,.35)', st.mode === 'p' ? 0.55 : 0.3);
+  if (g.pod && st.mode === 'l') { const e = g.pod, col = '#fff', al = 0.45;
+    for (const sgn of [1, -1]) {
+      addPoly([[e.x0, 0, -e.d], [e.x1, 0, -e.d], [e.x1, sgn * e.d, -e.d], [e.x0, sgn * e.d, -e.d]], col, 'rgba(13,25,34,.6)', al);
+      addPoly([[e.x0, sgn * e.d, 0], [e.x1, sgn * e.d, 0], [e.x1, sgn * e.d, -e.d], [e.x0, sgn * e.d, -e.d]], col, 'rgba(13,25,34,.6)', al);
+    } }
+  // smoke
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches, T = 0.42 * g.len, clock = reduce ? 0 : now / 1000 * 0.75 * g.len;
+  for (const ln of lines) {
+    let prev = proj0(ln[0]);
+    for (let i = 1; i < ln.length; i++) {
+      const q = ln[i], cur = proj0(q), u = ((q[4] - clock) / T) % 1, ph2 = u < 0 ? u + 1 : u;
+      const pulse = reduce ? 0.75 : 0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * ph2), 3);
+      const ci = Math.max(0, Math.min(7, Math.round(3.5 + (q[3] - 1) * 20)));
+      prim.push({ d: (prev[2] + cur[2]) / 2, a: prev, b: cur, col: SMOKE[ci], alpha: pulse });
+      prev = cur;
+    }
+  }
+  function proj0(q) { return projD(q[0], q[1], q[2]); }
+  prim.sort((p, q) => q.d - p.d);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const dpr = W / (view.clientWidth || W), lw = Math.max(1.2, 1.3 * dpr);
+  for (const pr of prim) {
+    ctx.globalAlpha = pr.alpha;
+    if (pr.p) { ctx.beginPath(); pr.p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fillStyle = pr.fill; ctx.fill(); ctx.lineWidth = 0.75; ctx.strokeStyle = pr.stroke; ctx.stroke(); }
+    else { ctx.beginPath(); ctx.moveTo(pr.a[0], pr.a[1]); ctx.lineTo(pr.b[0], pr.b[1]); ctx.strokeStyle = pr.col; ctx.lineWidth = lw; ctx.stroke(); }
+  }
+  ctx.globalAlpha = 1;
+  overlay(ctx, projD, W, H, lw, dpr, zf, ca, sa);
+}
+function overlay(ctx, projD, W, H, lw, dpr, zf, ca, sa) {
+  // force arrows (tunnel frame: lift up, drag downstream, weight down), scaled so weight = 0.3 length
+  const Wt = g.mass * S.G, fs = Math.round(13 * dpr), aLen = F => 0.3 * g.len * Math.max(-1.5, Math.min(1.5, F / Wt));   // arrows stop growing at 1.5 × weight
+  const tun = p => [p[0] * ca + p[2] * sa, p[1], -p[0] * sa + p[2] * ca];
+  const arrow = (o, dx, dz, col, label) => {
+    const p = projD(o[0], o[1], o[2]), q = projD(o[0] + dx, o[1], o[2] + dz), L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 4) return;
+    const ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L, h = Math.min(10 * lw, L * 0.5);
+    ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = 2.2 * lw; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0] - ux * h * 0.8, q[1] - uy * h * 0.8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(q[0] - ux * h - uy * h * 0.45, q[1] - uy * h + ux * h * 0.45); ctx.lineTo(q[0] - ux * h + uy * h * 0.45, q[1] - uy * h - ux * h * 0.45); ctx.closePath(); ctx.fill();
+    ctx.font = `600 ${fs}px "IBM Plex Sans",sans-serif`; const tx = Math.max(4, Math.min(W - ctx.measureText(label).width - 4, q[0] + 6 * dpr + ux * 6 * dpr)), ty = Math.max(fs, Math.min(H - 4, q[1] + uy * 12 * dpr + 4 * dpr));
+    ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#0d1922'; ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty);
+  };
+  const cgT = tun(g.cg), cpT = tun([res.xcp == null ? g.cg[0] : res.xcp, 0, 0]);
+  arrow(cgT, 0, -aLen(Wt), '#e8eef2', 'Weight');
+  arrow(cpT, 0, aLen(res.lift), '#49d6bf', 'Lift');
+  arrow(cpT, aLen(res.drag), 0, '#ff8a4a', 'Drag');
+  const dot = (o, col) => { const p = projD(o[0], o[1], o[2]); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p[0], p[1], 3.2 * lw, 0, 7); ctx.fill(); ctx.strokeStyle = '#0d1922'; ctx.lineWidth = 1; ctx.stroke(); };
+  dot(cgT, '#e8eef2'); dot(cpT, '#49d6bf');
+  arrow([-0.5 * g.len, 0, zf], 0.3 * g.len, 0, 'rgba(200,216,226,.85)', 'Airflow');
+}
+
+// ---------- WebGL 3D scene ----------
+let v3 = null; try { v3 = View3D.create($('gl')); } catch (e) { v3 = null; }
+const SMOKE_RGB = SMOKE.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255));
+let smoke = [], smokeSrc = null, headBuf = null, smokeT = 0, smokeLast = 0;
+function pressureRGB(d) { const t = Math.tanh(d / 0.6), m = (a, b, u) => (a + (b - a) * u) / 255; return t >= 0 ? [m(223, 240, t), m(230, 105, t), m(234, 42, t)] : [m(223, 63, -t), m(230, 127, -t), m(234, 208, -t)]; }
+function rebuildScene() {
+  if (!v3 || !g || st.mode === 's') return;
+  const a = st.alpha * DEG, ca = Math.cos(a), sa = Math.sin(a), T = p => [p[0] * ca + p[2] * sa, p[1], -p[0] * sa + p[2] * ca];
+  const solid = [], glass = [], edges = [];
+  const tri = (arr, A, B, C, cA, cB, cC) => {
+    const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], wx = C[0] - A[0], wy = C[1] - A[1], wz = C[2] - A[2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    for (const [P, c] of [[A, cA], [B, cB], [C, cC]]) arr.push(P[0], P[1], P[2], nx, ny, nz, c[0], c[1], c[2], c[3]);
+  };
+  const poly = (arr, pts, cols) => { for (let i = 1; i < pts.length - 1; i++) tri(arr, pts[0], pts[i], pts[i + 1], cols[0] || cols, cols[i] || cols, cols[i + 1] || cols); };
+  const outline = (pts, c) => { for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; edges.push(p[0], p[1], p[2], c[0], c[1], c[2], c[3], q[0], q[1], q[2], c[0], c[1], c[2], c[3]); } };
+  if (st.mode === 'p') {
+    // pressure shading is smoothed by averaging the panels that meet at each corner
+    const acc = new Map(), key = q => Math.round(q[0] * 2e4) + ',' + Math.round(q[1] * 2e4) + ',' + Math.round(q[2] * 2e4);
+    for (const pn of lat.pan) for (const q of pn.quad) { const k = key(q), e = acc.get(k) || [0, 0]; e[0] += pn.dcp; e[1]++; acc.set(k, e); }
+    for (const pn of lat.pan) {
+      const cols = pn.quad.map(q => { const e = acc.get(key(q)), c = pressureRGB(e[0] / e[1]); return [c[0], c[1], c[2], 1]; });
+      for (const sgn of [1, -1]) { const pts = pn.quad.map(q => T([q[0], sgn * q[1], q[2]])); poly(solid, pts, cols); outline(pts, [0.05, 0.1, 0.13, 0.28]); }
+    }
+    const grey = [0.72, 0.77, 0.81, 1];
+    for (const pc of g.keel) { const pts = pc.pts.map(q => T([q[0], 0, q[1]])); poly(solid, pts, [grey, grey, grey, grey, grey, grey, grey, grey, grey, grey, grey, grey]); }
+  } else {
+    const w = [1, 1, 1, 0.36], ws = Array(16).fill(w), to3 = (q, sgn) => { const yz = g.span(q[1]); return T([q[0], sgn * yz[0], yz[1]]); };
+    for (const pc of g.wing) {
+      const parts = g.tips ? [clipN(pc.pts, g.nt, -1), clipN(pc.pts, g.nt, 1)] : [pc.pts];
+      for (const pt of parts) if (pt) for (const sgn of [1, -1]) { const pts = pt.map(q => to3(q, sgn)); poly(glass, pts, ws); outline(pts, [1, 1, 1, 0.3]); }
+    }
+    for (const pc of g.keel) { const pts = pc.pts.map(q => T([q[0], 0, q[1]])); poly(glass, pts, ws); outline(pts, [1, 1, 1, 0.3]); }
+    if (g.pod) { const e = g.pod; for (const sgn of [1, -1]) for (const q of [[[e.x0, 0, -e.d], [e.x1, 0, -e.d], [e.x1, sgn * e.d, -e.d], [e.x0, sgn * e.d, -e.d]], [[e.x0, sgn * e.d, 0], [e.x1, sgn * e.d, 0], [e.x1, sgn * e.d, -e.d], [e.x0, sgn * e.d, -e.d]]]) { const pts = q.map(T); poly(glass, pts, Array(4).fill([1, 1, 1, 0.45])); outline(pts, [1, 1, 1, 0.5]); } }
+  }
+  const grid = [], zf = -0.42 * g.len, gc = [0.55, 0.67, 0.75, 0.16], L = g.len;
+  for (let i = 0; i <= 14; i++) { const X = (-1 + i * 0.25) * L; grid.push(X, -1.2 * L, zf, ...gc, X, 1.2 * L, zf, ...gc); }
+  for (let i = 0; i <= 12; i++) { const Y = (-1.2 + i * 0.2) * L; grid.push(-L, Y, zf, ...gc, 2.5 * L, Y, zf, ...gc); }
+  v3.set('solid', new Float32Array(solid), 10); v3.set('glass', new Float32Array(glass), 10); v3.set('edges', new Float32Array(edges), 7); v3.set('grid', new Float32Array(grid), 7);
+}
+function smokeSetup() {           // resample each traced path to even time steps so particles can be placed by index
+  smokeSrc = lines; const M = 140, rib = [];
+  smoke = lines.filter(l => l.length > 4).map(ln => {
+    const T = ln[ln.length - 1][4], a = new Float32Array(M * 4); let j = 0;
+    for (let i = 0; i < M; i++) { const t = T * i / (M - 1); while (j < ln.length - 2 && ln[j + 1][4] < t) j++; const p = ln[j], q = ln[j + 1], u = Math.max(0, Math.min(1, (t - p[4]) / ((q[4] - p[4]) || 1))); for (let c = 0; c < 4; c++) a[i * 4 + c] = p[c] + (q[c] - p[c]) * u; }
+    for (let i = 0; i < M - 1; i++) rib.push(a[i * 4], a[i * 4 + 1], a[i * 4 + 2], 0.75, 0.84, 0.9, 0.16, a[i * 4 + 4], a[i * 4 + 5], a[i * 4 + 6], 0.75, 0.84, 0.9, 0.16);
+    return { a, T, M };
+  });
+  v3.set('ribbons', new Float32Array(rib), 7);
+  const PPL = 30; headBuf = new Float32Array(smoke.length * PPL * 5 * 7);
+}
+function smokeFrame(now) {
+  if (smokeSrc !== lines) smokeSetup();
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches, PPL = 30, gap = 0.011 * g.len;
+  smokeT += Math.min(0.1, (now - smokeLast) / 1000 || 0) * 0.1 * st.speed * g.len; smokeLast = now;      // smoke moves at the set airspeed (slowed 10×)
+  const clock = reduce ? 0 : smokeT;
+  let hi = 0; const P = [0, 0, 0, 0], AL = [0.62, 0.4, 0.25, 0.14, 0.07];
+  const at = (L, tau, o) => { const f = tau / L.T * (L.M - 1), i = Math.min(L.M - 2, f | 0), u = f - i, a = L.a; for (let c = 0; c < 4; c++) o[c] = a[i * 4 + c] + (a[i * 4 + 4 + c] - a[i * 4 + c]) * u; };
+  // each puff of smoke is a short comet: a bright head and four fading dots behind it
+  for (const L of smoke) for (let k = 0; k < PPL; k++) {
+    const tau = ((k / PPL + clock / L.T) % 1) * L.T, e = Math.min(tau, L.T - tau) / (0.1 * L.T), fade = e < 1 ? e * e * (3 - 2 * e) : 1;
+    for (let j = 0; j < 5; j++) {
+      at(L, Math.max(0, tau - j * gap), P); const c = SMOKE_RGB[Math.max(0, Math.min(7, Math.round(3.5 + (P[3] - 1) * 20)))];
+      headBuf[hi] = P[0]; headBuf[hi + 1] = P[1]; headBuf[hi + 2] = P[2]; headBuf[hi + 3] = c[0]; headBuf[hi + 4] = c[1]; headBuf[hi + 5] = c[2]; headBuf[hi + 6] = AL[j] * fade; hi += 7;
+    }
+  }
+  v3.set('heads', headBuf, 7, true);
+}
+function drawView3(now) {
+  const glc = $('gl'); fit(view); fit(glc);
+  const W = view.width, H = view.height, dpr = W / (view.clientWidth || W), lw = Math.max(1.2, 1.3 * dpr), a = st.alpha * DEG, zf = -0.42 * g.len;
+  const dist = 2.5 * g.len * Math.max(1, 1.5 / (W / H)) / (st.zoom || 1);
+  v3.camera(W, H, st.yaw, st.pitch, dist, [0.58 * g.len, 0, -0.06 * g.len]);
+  smokeFrame(now);
+  v3.render({ floorZ: zf + 0.0006, pointSize: 2.6 * dpr * dist * Math.sqrt(st.zoom || 1) });
+  vx.clearRect(0, 0, W, H);
+  overlay(vx, v3.project, W, H, lw, dpr, zf, Math.cos(a), Math.sin(a));
+}
+
+function clipN(pts, n, sgn) {           // split a wing piece at the tip-fold line
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], da = (a[1] - n) * sgn, db = (b[1] - n) * sgn;
+    if (da >= 0) out.push(a);
+    if (da * db < 0) { const t = da / (da - db); out.push([a[0] + t * (b[0] - a[0]), n]); }
+  }
+  return out.length >= 3 ? out : null;
+}
+
+// ---------- charts ----------
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function chart(cv, series, o) {
+  fit(cv); const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, d = W / 300;
+  const m = { l: 34 * d, r: (o.right ? 30 : 10) * d, t: 10 * d, b: 24 * d }, pw = W - m.l - m.r, phh = H - m.t - m.b;
+  const X = a => m.l + (a + 10) / 40 * pw, ink = css('--ink'), mut = css('--muted'), line = css('--line');
+  ctx.clearRect(0, 0, W, H); ctx.font = `${10.5 * d}px "IBM Plex Sans",sans-serif`; ctx.lineWidth = d;
+  const Y = (v, ax) => m.t + (1 - (v - ax[0]) / (ax[1] - ax[0])) * phh;
+  ctx.strokeStyle = line; ctx.fillStyle = mut; ctx.textAlign = 'center';
+  for (let a = -10; a <= 30; a += 10) { ctx.beginPath(); ctx.moveTo(X(a), m.t); ctx.lineTo(X(a), m.t + phh); ctx.stroke(); ctx.fillText(a + '°', X(a), H - 8 * d); }
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) { const v = o.left[0] + (o.left[1] - o.left[0]) * i / 4, y = Y(v, o.left); ctx.beginPath(); ctx.moveTo(m.l, y); ctx.lineTo(m.l + pw, y); ctx.stroke(); ctx.fillText(fmt(v, o.dec), m.l - 5 * d, y + 3.5 * d); }
+  if (o.right) { ctx.textAlign = 'left'; ctx.fillStyle = css('--accent'); for (let i = 0; i <= 4; i++) { const v = o.right[0] + (o.right[1] - o.right[0]) * i / 4; ctx.fillText(fmt(v, 0), m.l + pw + 5 * d, Y(v, o.right) + 3.5 * d); } }
+  if (o.left[0] < 0) { ctx.strokeStyle = mut; ctx.beginPath(); ctx.moveTo(m.l, Y(0, o.left)); ctx.lineTo(m.l + pw, Y(0, o.left)); ctx.stroke(); }
+  ctx.save(); ctx.beginPath(); ctx.rect(m.l, m.t, pw, phh); ctx.clip();
+  for (const s of series) {
+    const ax = s.right ? o.right : o.left; ctx.strokeStyle = s.col; ctx.lineWidth = 2 * d; ctx.beginPath();
+    s.pts.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1], ax)) : ctx.moveTo(X(p[0]), Y(p[1], ax))); ctx.stroke();
+  }
+  if (o.vline != null) { ctx.strokeStyle = ink; ctx.setLineDash([4 * d, 4 * d]); ctx.lineWidth = d; ctx.beginPath(); ctx.moveTo(X(o.vline), m.t); ctx.lineTo(X(o.vline), m.t + phh); ctx.stroke(); ctx.setLineDash([]); }
+  ctx.restore();
+  for (const s of series) if (s.dot) { const ax = s.right ? o.right : o.left, y = Math.max(m.t, Math.min(m.t + phh, Y(s.dot[1], ax))); ctx.fillStyle = s.col; ctx.beginPath(); ctx.arc(X(s.dot[0]), y, 4.5 * d, 0, 7); ctx.fill(); ctx.strokeStyle = css('--panel'); ctx.lineWidth = 1.5 * d; ctx.stroke(); }
+  if (o.vline != null && o.vlabel) { ctx.fillStyle = ink; ctx.textAlign = o.vline > 18 ? 'right' : 'left'; ctx.fillText(o.vlabel, X(o.vline) + (o.vline > 18 ? -5 : 5) * d, m.t + 11 * d); }
+}
+function nice(lo, hi, steps) { const span = (hi - lo) || 1, raw = span / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), st2 = steps.map(s => s * mag).find(s => s >= raw) || 10 * mag; const a = Math.floor(lo / st2) * st2; return [a, a + 4 * st2 >= hi ? a + 4 * st2 : a + 8 * st2]; }
+function drawCharts() {
+  const pts = pol.raw.map(r => S.addFriction(g, r, st.speed));
+  const cl = pts.map(p => [p.alpha, p.CL]), ld = pts.map(p => [p.alpha, p.LD]), cm = pts.map(p => [p.alpha, p.CM]);
+  const ldMax = Math.max(...ld.map(p => p[1]));
+  const lAx = [-0.4, 1.2], rN = Math.ceil(ldMax / 3) * 3 || 3, rAx = [-rN / 3, rN];
+  chart($('c1'), [{ col: css('--accent'), pts: ld, right: true, dot: [st.alpha, res.LD] }, { col: css('--lift'), pts: cl, dot: [st.alpha, res.CL] }], { left: lAx, right: rAx, dec: 1, vline: trimR ? trimR.alpha : null, vlabel: trimR ? 'glide' : '' });
+  const lo = Math.min(...cm.map(p => p[1]), res.CM), hi = Math.max(...cm.map(p => p[1]), res.CM), ax = nice(Math.min(lo, -0.01), Math.max(hi, 0.01), [1, 2, 2.5, 5, 10]);
+  chart($('c2'), [{ col: css('--ink'), pts: cm, dot: [st.alpha, res.CM] }], { left: ax, dec: ax[1] - ax[0] < 0.5 ? 2 : 1, vline: trimR ? trimR.alpha : null, vlabel: trimR ? 'glide' : '' });
+}
+function drawPlan() {
+  const cv = $('plan'); fit(cv); const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, d = W / 300;
+  ctx.clearRect(0, 0, W, H);
+  const ink = css('--ink'), mut = css('--muted'), acc = css('--accent'), lift = css('--lift');
+  const sc = Math.min((W - 30 * d) / (2 * g.b2), (H - 28 * d) / g.len), ox = W / 2, oy = 14 * d;
+  const P = (x, n) => [ox + n * sc, oy + x * sc];
+  ctx.fillStyle = ink; ctx.globalAlpha = 0.16;
+  for (const pc of g.wing) for (const sgn of [1, -1]) { ctx.beginPath(); pc.pts.forEach((q, i) => { const p = P(q[0], sgn * q[1]); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }); ctx.closePath(); ctx.fill(); }
+  ctx.globalAlpha = 1; ctx.strokeStyle = mut; ctx.lineWidth = d; ctx.setLineDash([4 * d, 3 * d]);
+  const vl = (n, x0, x1) => { const a = P(x0, n), b = P(x1, n); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); };
+  if (g.tips) for (const sgn of [1, -1]) { const r = S.xRange(g.wing, g.nt) || [0, g.len]; vl(sgn * g.nt, r[0], r[1]); }
+  ctx.setLineDash([]);
+  if (st.tab !== 0) { ctx.strokeStyle = acc; ctx.lineWidth = 2.5 * d; for (const s of lat.strips) { if (s.winglet) continue; for (const sgn of [1, -1]) { const a = P(lat.E[s.j].te[0], sgn * lat.E[s.j].n), b = P(lat.E[s.j + 1].te[0], sgn * lat.E[s.j + 1].n); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); } } }
+  if (g.pod) { ctx.strokeStyle = acc; ctx.lineWidth = 1.5 * d; for (const sgn of [1, -1]) { const a = P(g.pod.x0, sgn > 0 ? 0 : -g.pod.d), b = P(g.pod.x1, sgn > 0 ? g.pod.d : 0); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); } }
+  ctx.font = `600 ${11 * d}px "IBM Plex Sans",sans-serif`; ctx.textAlign = 'left';
+  const mark = (x, col, label, side) => {
+    const p = P(x, 0); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.5 * d;
+    ctx.beginPath(); ctx.moveTo(8 * d, p[1]); ctx.lineTo(W - 8 * d, p[1]); ctx.stroke(); ctx.beginPath(); ctx.arc(p[0], p[1], 4 * d, 0, 7); ctx.fill();
+    ctx.textAlign = side > 0 ? 'right' : 'left'; ctx.fillText(label, side > 0 ? W - 8 * d : 8 * d, p[1] + (side * (pol.xnp - g.cg[0]) >= 0 ? 13 : -5) * d);
+  };
+  mark(g.cg[0], ink, 'Centre of gravity', -1); mark(pol.xnp, lift, 'Neutral point', 1);
+  if (st.ballast > 0) { const p = P(Math.max(g.xBallast, 0.09 * g.len), 0); ctx.fillStyle = acc; ctx.fillRect(p[0] - 3 * d, p[1] - 7 * d, 6 * d, 14 * d); }
+  $('planNote').textContent = `Flat span ${Math.round(2 * g.b2 * 1000)} mm, length ${Math.round(g.len * 1000)} mm, wing area ${Math.round(g.S * 1e4)} cm², aspect ratio ${fmt(g.AR, 2)}. Nose at the top. Darker areas are more layers of paper. The plane is stable when the centre of gravity sits ahead of the neutral point${g.tips ? '; dashed lines are the tip folds' : ''}${st.tab !== 0 ? '; the orange edge is bent ' + (st.tab > 0 ? 'up' : 'down') : ''}${st.ballast > 0 ? '; the orange block is the nose weight' : ''}${g.pod ? '; the orange boxes are the engine ducts (' + Math.round(g.pod.d * 1000) + ' mm square, ' + Math.round((g.pod.x1 - g.pod.x0) * 1000) + ' mm long)' : ''}.`;
+}
+
+// ---------- loop ----------
+function frame(now) {
+  if (dirty) { dirty = false; const t0 = performance.now(); try { compute(); } catch (e) { console.error(e); } busy = performance.now() - t0; }
+  if (chartsAt && now >= chartsAt && !heavyDue) { chartsAt = 0; drawCharts(); drawPlan(); }
+  if (heavyDue === 1 && now >= heavyAt) { try { heavy(); readouts(); } catch (e) { console.error(e); } }
+  if (st.mode === 's') { if (g) drawSlice(now); }
+  else { const t0 = performance.now(); while (queue.length && performance.now() - t0 < 7) { newLines.push(trace(queue.shift())); if (!queue.length) lines = newLines; } drawView(now); }
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', () => { if (g) { drawCharts(); drawPlan(); } });
+new MutationObserver(() => { if (g) { drawCharts(); drawPlan(); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { if (g) { drawCharts(); drawPlan(); } });
+function start(saved) {
+  if (saved && saved.design && S.DESIGNS[saved.design] && S.PAPERS[saved.paper]) st = Object.assign(st, saved);
+  syncInputs(); legend();
+  window.claude?.hot?.snapshot?.(() => st);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (g) { drawCharts(); drawPlan(); } });
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
