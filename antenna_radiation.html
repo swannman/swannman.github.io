@@ -89,7 +89,7 @@ html, body {
 #controlPanel .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
 
 /* Dual-thumb range: two native sliders stacked on one track */
-.dual { position: relative; height: 28px; }
+.dual { position: relative; height: 28px; touch-action: pan-y; cursor: pointer; }
 .dual .track { position: absolute; left: 0; right: 0; top: 12px; height: 4px; background: #3a4052; border-radius: 2px; }
 .dual .fill { position: absolute; top: 12px; height: 4px; background: #4af; border-radius: 2px; }
 .dual input[type="range"] {
@@ -99,11 +99,11 @@ html, body {
 .dual input[type="range"]::-webkit-slider-runnable-track { height: 28px; background: transparent; }
 .dual input[type="range"]::-moz-range-track { height: 28px; background: transparent; }
 .dual input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none; pointer-events: auto; width: 22px; height: 22px; margin-top: 3px;
+  -webkit-appearance: none; appearance: none; width: 22px; height: 22px; margin-top: 3px;
   border-radius: 50%; background: #4af; border: 2px solid #fff; cursor: pointer;
 }
 .dual input[type="range"]::-moz-range-thumb {
-  pointer-events: auto; width: 18px; height: 18px; border-radius: 50%; background: #4af; border: 2px solid #fff; cursor: pointer;
+  width: 18px; height: 18px; border-radius: 50%; background: #4af; border: 2px solid #fff; cursor: pointer;
 }
 
 /* Buttons */
@@ -135,7 +135,15 @@ html, body {
 #probeTable tr[data-i] { cursor: pointer; }
 #probeDetail { font-size: 11.5px; color: #c4c8d0; line-height: 1.4; margin: 4px 0 4px; }
 #probeDetail b { color: #8cf; font-weight: bold; }
-.good { color: #7ee08a !important; } .warn { color: #ffd060 !important; } .bad { color: #ff8a8a !important; }
+#pathKey { width: 100%; border-collapse: collapse; font-size: 11.5px; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+#pathKey td { padding: 2px 3px; color: #dfe6f0; text-align: right; white-space: nowrap; }
+#pathKey td:nth-child(2) { text-align: left; white-space: normal; }
+#pathKey td:first-child { padding-left: 0; width: 36px; }
+#pathKey tr:first-child td { color: #fff; font-weight: bold; }
+#pathKey svg { display: block; }
+.key-note { font-size: 11px; color: #a9b4c6; line-height: 1.4; margin-bottom: 4px; }
+/* chosen to stay apart with red-green and blue-yellow colour-vision deficiency (and the sign of the margin says the same) */
+.good { color: #b8ffe7 !important; } .warn { color: #ffdf3d !important; } .bad { color: #ff7f66 !important; font-weight: bold; }
 
 /* Help text: mouse wording by default, touch wording on touch devices */
 .help-touch { display: none; }
@@ -149,7 +157,7 @@ html.mouse-ui .help-touch { display: none; }
 html.mouse-ui .help-mouse { display: block; }
 
 /* ===== Map overlays (never intercept pointer input) ===== */
-#readout, #legend, #scaleBar, #statusBadge, #profileBox {
+#readout, #legend, #scaleBar, #statusBadge, #profileBox, #bldBar {
   position: absolute; z-index: 50; pointer-events: none;
   -webkit-user-select: none; user-select: none;
 }
@@ -161,14 +169,25 @@ html.mouse-ui .help-mouse { display: block; }
 #readout {
   bottom: 12px; left: 12px;
   background: rgba(20, 20, 30, 0.9); border: 1px solid #333; border-radius: 6px;
-  padding: 5px 11px; font-size: 12px; color: #c4c8d0; line-height: 1.4;
-  font-family: 'Consolas', 'Menlo', 'Courier New', monospace;
+  padding: 3px 9px; font-size: 12px; color: #c4c8d0; line-height: 1.4;
+  font-family: 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums;
 }
 #readout .val { color: #8cf; }
 #readout .big { font-weight: bold; font-size: 14px; }
 #readout .who { display: inline-block; min-width: 16px; padding: 0 4px; margin-right: 4px; border-radius: 3px; background: #8cf; color: #0a0a12; font-weight: bold; text-align: center; }
 #rdMain[hidden], #rdEmpty[hidden] { display: none; }
-#readout .gap { display: inline-block; width: 10px; }
+#rdMain:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+#readout .more { display: none; }
+/* ===== Height of the selected building ===== */
+#bldBar {
+  pointer-events: auto; z-index: 60; top: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  background: rgba(20, 20, 30, 0.94); border: 1px solid #4af; border-radius: 6px;
+  padding: 4px 10px; font-size: 12px; color: #dfe6f0; touch-action: manipulation;
+}
+#bldBar[hidden] { display: none; }
+#bldBar input[type="range"] { width: 150px; accent-color: #4af; }
+#bldBar .v { color: #8cf; font-weight: bold; min-width: 40px; text-align: right; }
 #rdEmpty { color: #dfe6f0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
 #rdHint { display: none; color: #fc6; margin-top: 2px; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
 #rdHint.show { display: block; }
@@ -260,10 +279,12 @@ html.mouse-ui .help-mouse { display: block; }
     max-width: calc(100% - 16px);
   }
   #readout.dodge { top: auto; bottom: 46px; }
-  #readout { font-family: 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; }
-  #readout .wide-only { display: none; }
-  #rdMain:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 9px; }
-  #readout .gap { width: 7px; }
+  #readout .desk-only { display: none; }
+  #rdMain:not([hidden]) { column-gap: 9px; }
+  #bldBar { top: 40px; left: 8px; right: auto; width: calc(100% - 16px); max-width: 330px; transform: none; min-height: 44px; padding: 0 8px; }
+  #bldBar input[type="range"] { flex: 1 1 60px; width: auto; min-width: 0; min-height: 32px; }
+  #bldBar .mbtn { min-height: 44px; font-size: 14px; }
+  #bldBar { font-size: 13px; }
   #readout .who { margin-right: 3px; }
   #readout .big { font-size: 13px; }
   #statusBadge {
@@ -323,9 +344,12 @@ html.mouse-ui .help-mouse { display: block; }
 <div id="readout">
   <div id="rdEmpty">Tap map to probe signal</div>
   <div id="rdMain" hidden>
-    <div><span class="who" id="rdWho">A</span><span class="val" id="rdDist">-</span> m<span class="wide-only"> from TX (x <span class="val" id="rdX">-</span>, y <span class="val" id="rdY">-</span> m)</span></div>
-    <div><span class="val big" id="rdSig">-</span> dBm<span class="gap"></span>margin <span class="val" id="rdMargin">-</span><span class="wide-only"> dB</span><span class="gap"></span>excess <span class="val" id="rdEx">-</span><span class="wide-only"> dB<span class="gap"></span>free space <span class="val" id="rdFs">-</span> dBm</span></div>
-    <div><span class="wide-only">Path: </span><span class="val" id="rdDom">-</span><span class="wide-only" id="rdComp"></span></div>
+    <div><span class="who" id="rdWho">A</span><span class="val" id="rdDist">-</span> m<span class="desk-only"> (x <span class="val" id="rdX">-</span>, y <span class="val" id="rdY">-</span>)</span></div>
+    <div><span class="val big" id="rdSig">-</span> dBm</div>
+    <div>margin <span class="val" id="rdMargin">-</span></div>
+    <div>excess <span class="val" id="rdEx">-</span></div>
+    <div><span class="val" id="rdDom">-</span></div>
+    <span class="more"><span id="rdFs">-</span><span id="rdComp"></span></span>
   </div>
   <div id="rdHint"></div>
 </div>
@@ -350,6 +374,14 @@ html.mouse-ui .help-mouse { display: block; }
 
 <!-- Signal along the line from probe A to probe B -->
 <div id="profileBox" hidden><canvas id="profileCanvas" width="10" height="10"></canvas></div>
+
+<!-- Roof height of the selected building -->
+<div id="bldBar" hidden>
+  <label for="bldHeight">Roof height</label>
+  <input type="range" id="bldHeight" min="2" max="50" value="10" step="1" aria-label="Roof height of the selected building">
+  <span class="v" id="bldHeightVal">10 m</span>
+  <button type="button" class="mbtn" id="bldHeightDefault" title="Use the default building height from the Environment section">Default</button>
+</div>
 </div>
 
 <!-- Control Panel (floating card on desktop, bottom sheet / side column on phones) -->
@@ -377,16 +409,14 @@ html.mouse-ui .help-mouse { display: block; }
       <input type="range" id="rxSens" min="-140" max="-60" value="-120" step="1">
       <span class="v" id="rxSensVal">-120 dBm</span>
     </div>
-    <div class="two-col wide-first">
-      <select id="rxPreset" aria-label="Receiver sensitivity preset">
-        <option value="-120">Generic -120</option>
-        <option value="-123">LoRa SF7 -123</option>
-        <option value="-137">LoRa SF12 -137</option>
-        <option value="-105">FSK 50k -105</option>
-        <option value="custom">Custom</option>
-      </select>
-      <label class="check-row" title="Draw the Rx sensitivity limit as a white line and dim the area beyond it"><input type="checkbox" id="optCoverage" checked> Rx limit</label>
-    </div>
+    <select id="rxPreset" aria-label="Receiver sensitivity preset" title="Datasheet sensitivities: Semtech SX1276/77/78/79, 868/915 MHz band, LNA boost on">
+      <option value="-120">Generic receiver: -120 dBm</option>
+      <option value="-123">SX1276 LoRa SF7, 125 kHz: -123 dBm</option>
+      <option value="-136">SX1276 LoRa SF12, 125 kHz: -136 dBm</option>
+      <option value="-109">SX1276 FSK 38.4 kb/s: -109 dBm</option>
+      <option value="custom">Custom</option>
+    </select>
+    <label class="check-row" title="Draw the Rx sensitivity limit as a white line and dim the area beyond it"><input type="checkbox" id="optCoverage" checked> Show Rx limit line, dim beyond it</label>
   </details>
 
   <details class="section sec-display collapsible" open>
@@ -432,7 +462,10 @@ html.mouse-ui .help-mouse { display: block; }
       <button type="button" class="mbtn" id="btnProfile">Profile A to B</button>
     </div>
     <table id="probeTable"></table>
+    <table id="pathKey"></table>
     <div id="probeDetail"></div>
+    <div class="key-note" id="pathKeyNote" hidden>Lines on the map: the strongest path is bold, the next few faint.
+      Markers: &#9670; reflection point, &#9675; corner (diffraction), | wall crossing, &#9650; roof edge.</div>
   </details>
 
   <details class="section sec-ant collapsible">
@@ -475,14 +508,38 @@ html.mouse-ui .help-mouse { display: block; }
     <select id="entryLoss" data-param="entryLoss">
       <option value="traditional">Traditional</option>
       <option value="efficient">Thermally efficient</option>
+      <option value="slab">One wall of the chosen material</option>
       <option value="opaque">Opaque (no entry)</option>
     </select>
     <div class="param-note">Entry loss: <span id="entryLossVal">-</span></div>
+    <div class="slider-row">
+      <label for="indoorLoss">Indoor loss per metre</label>
+      <input type="range" id="indoorLoss" data-param="indoorLoss_dBpm" min="0" max="2" value="0.5" step="0.1">
+      <span class="v" data-param-val="indoorLoss_dBpm">0.5 dB/m</span>
+    </div>
+    <div class="param-note" id="indoorNote">Added for every metre a ray travels inside a building, on top of the entry loss.
+      0.5 dB/m is the 3GPP TR 38.901 figure. The entry loss of the Traditional and Thermally efficient types (ITU-R P.2109 median)
+      already averages over positions inside a building, so the two overlap and indoor levels can read too low.
+      Turn this down, or to 0, to rely on the entry loss alone.</div>
     <div class="slider-row">
       <label for="buildingHeight">Building height</label>
       <input type="range" id="buildingHeight" data-param="buildingHeight_m" min="2" max="50" value="10" step="1">
       <span class="v" data-param-val="buildingHeight_m">10 m</span>
     </div>
+    <div class="param-note">Default roof height. Select a building to give it its own height.</div>
+    <label for="wallModel">Wall model (reflections)</label>
+    <select id="wallModel" data-param="wallModel">
+      <option value="halfspace">Thick wall</option>
+      <option value="slab">Slab of set thickness</option>
+    </select>
+    <div class="slider-row">
+      <label for="wallThickness">Wall thickness</label>
+      <input type="range" id="wallThickness" data-param="wallThickness_m" min="0" max="0.5" value="0" step="0.01">
+      <span class="v" id="wallThickVal">auto</span>
+    </div>
+    <div class="param-note">In use: <span id="wallThickUse">-</span>. 0 means typical for the material. Used by the slab wall model and by the one-wall building type.</div>
+    <label class="check-row"><input type="checkbox" id="edgePaths" data-param="edgePaths" checked> Reflections bent at corners</label>
+    <label class="check-row"><input type="checkbox" id="innerReflections" data-param="innerReflections" checked> Reflections inside buildings</label>
   </details>
 
   <details class="section sec-help collapsible">
@@ -491,7 +548,7 @@ html.mouse-ui .help-mouse { display: block; }
       Pan: drag empty space &bull; Zoom: scroll<br>
       Click building to select, drag to move<br>
       Drag edges to resize &bull; Drag <span style="color:#fa0">&#9675;</span> to rotate<br>
-      Drag the red TX dot to move the transmitter<br>
+      Drag the TX dot to move the transmitter<br>
       Click empty space to pin a signal probe, drag it to move it<br>
       Delete key removes selected &bull; Escape to deselect
     </div>
@@ -499,7 +556,7 @@ html.mouse-ui .help-mouse { display: block; }
       Pan: drag with one finger &bull; Zoom: pinch with two<br>
       Tap a building to select it, then drag it to move<br>
       Drag its edges or corners to resize &bull; Drag <span style="color:#fa0">&#9675;</span> to rotate<br>
-      Drag the red TX dot to move the transmitter<br>
+      Drag the TX dot to move the transmitter<br>
       Tap empty space to deselect and drop a signal probe; drag the probe to read the signal anywhere
     </div>
     <div style="margin-top:6px">
@@ -507,12 +564,20 @@ html.mouse-ui .help-mouse { display: block; }
       The white line is the Rx sensitivity limit: outside it there is no link, and that area is dimmed.
       Margin is signal minus Rx sensitivity. Excess is the loss beyond free space at the same distance.
       Add a second probe and turn on Profile to plot the signal along the line from A to B.
+      The lines from the transmitter to the active probe are the paths the signal takes; the Probes section lists them.
+      Select a building to set its roof height.
+      Sensitivity presets are datasheet values for the Semtech SX1276/77/78/79 in the 868/915 MHz band with LNA boost
+      (LoRa: 1% packet error, 64 byte payload; FSK: 0.1% bit error, 40 kHz deviation).
     </div>
   </details>
 
   <details class="section sec-about collapsible">
     <summary>About this model</summary>
     <div id="modelNote"></div>
+    <p id="modelNoteIndoor">Indoor levels: the per-metre indoor loss (0.5 dB/m by default, 3GPP TR 38.901) is added on top of the
+      ITU-R P.2109 entry loss. The P.2109 median already includes typical positions inside a building, so the two partly
+      count the same loss twice and indoor levels are on the low side. Lower "Indoor loss per metre" in the Environment
+      section, or set it to 0, to use the entry loss alone.</p>
   </details>
 </div>
 
@@ -2186,7 +2251,7 @@ function makeLayer(canvas) { return { canvas, ctx: canvas.getContext('2d'), img:
 const heatCanvas = document.createElement('canvas');
 const heatLayer = makeLayer(heatCanvas);
 // V: values to colour. S: signal grid for the no-link test when it is not V itself.
-function paintValues(L, V, S, sameS, gw, gh, target) {
+function paintValues(L, V, S, sameS, gw, gh, target, bounds, rects) {
   let k = Math.round(Math.sqrt(target / (gw * gh))); if (k < 1) k = 1; else if (k > 8) k = 8;
   const W = gw * k, H = gh * k;
   if (!L.img || L.canvas.width !== W || L.canvas.height !== H) {
@@ -2224,6 +2289,7 @@ function paintValues(L, V, S, sameS, gw, gh, target) {
       out[o++] = dim ? dimTbl[idx] : colorTbl[idx];
     }
   }
+  if (wallAware && bounds && rects && rects.length) paintWalls(out, W, H, k, V, S, sameS, gw, gh, bounds, sens, rects);
   L.ctx.putImageData(L.img, 0, 0);
 }
 function renderHeatImage() {
@@ -2233,8 +2299,95 @@ function renderHeatImage() {
   // A finished pass covers the view plus a margin: same pixel density as before
   const target = live ? 45000 : Math.min(600000 * PASS_AREA, Math.max(60000, viewW * viewH * PASS_AREA));
   const V = getDisplayGrid(), cov = state.disp.coverage;
-  paintValues(heatLayer, V, (cov && V !== g) ? g : null, cov && V === g, state.heatmapGridW, state.heatmapGridH, target);
+  paintValues(heatLayer, V, (cov && V !== g) ? g : null, cov && V === g, state.heatmapGridW, state.heatmapGridH, target, state.heatmapWorldBounds, state.heatmapRects);
   state.heatmapImage = heatCanvas;
+}
+
+// ===== Display: wall-aware interpolation =====
+// The level jumps by the entry loss across a building wall, and the wall's
+// position is known exactly. Where the four grid cells around an image pixel lie
+// on both sides of a wall, the pixel takes its value only from the cells on its
+// own side, so the indoor / outdoor step follows the wall line instead of the
+// cell staircase (most visible on rotated buildings). Costs no model work.
+let wallAware = true;
+function wallRects() {
+  const out = [];
+  for (const b of state.buildings) {
+    const a = b.angle || 0;
+    out.push({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, cos: Math.cos(a), sin: Math.sin(a), hw: b.w / 2, hh: b.h / 2 });
+  }
+  return out;
+}
+function inRect(r, wx, wy) {
+  const dx = wx - r.cx, dy = wy - r.cy, lx = dx * r.cos + dy * r.sin, ly = dy * r.cos - dx * r.sin;
+  return (lx >= -r.hw && lx <= r.hw && ly >= -r.hh && ly <= r.hh) ? 1 : 0;
+}
+// Bilinear value from the corners labelled `pin` only; NaN when there is none
+function sameSide(a, b, c, d, la, lb, lc, ld, pin, fx, fy) {
+  let sw = 0, sv = 0, n = 0, sn = 0, w;
+  if (la === pin) { w = (1 - fx) * (1 - fy); sw += w; sv += w * a; n++; sn += a; }
+  if (lb === pin) { w = fx * (1 - fy); sw += w; sv += w * b; n++; sn += b; }
+  if (lc === pin) { w = (1 - fx) * fy; sw += w; sv += w * c; n++; sn += c; }
+  if (ld === pin) { w = fx * fy; sw += w; sv += w * d; n++; sn += d; }
+  if (n === 0) return NaN;
+  return sw > 0.02 ? sv / sw : sn / n;
+}
+let wallLab = new Uint8Array(1024);
+function paintWalls(out, W, H, k, V, S, sameS, gw, gh, b, sens, rects) {
+  const cw = b.w / gw, ch = b.h / gh, top = b.y + b.h;
+  for (const r of rects) {
+    const ex = Math.abs(r.hw * r.cos) + Math.abs(r.hh * r.sin), ey = Math.abs(r.hw * r.sin) + Math.abs(r.hh * r.cos);
+    const gx0 = Math.max(0, Math.floor((r.cx - ex - b.x) / cw - 0.5)), gx1 = Math.min(gw - 1, Math.ceil((r.cx + ex - b.x) / cw - 0.5));
+    const gy0 = Math.max(0, Math.floor((top - (r.cy + ey)) / ch - 0.5)), gy1 = Math.min(gh - 1, Math.ceil((top - (r.cy - ey)) / ch - 0.5));
+    if (gx1 <= gx0 || gy1 <= gy0) continue;
+    const nx = gx1 - gx0 + 1, ny = gy1 - gy0 + 1;
+    if (wallLab.length < nx * ny) wallLab = new Uint8Array(nx * ny);
+    const lab = wallLab;
+    for (let gy = gy0, i = 0; gy <= gy1; gy++) { const wy = top - (gy + 0.5) * ch; for (let gx = gx0; gx <= gx1; gx++) lab[i++] = inRect(r, b.x + (gx + 0.5) * cw, wy); }
+    const oxa = Math.max(0, Math.ceil((gx0 + 0.5) * k - 0.5)), oxb = Math.min(W - 1, Math.ceil((gx1 + 0.5) * k - 0.5) - 1);
+    const oya = Math.max(0, Math.ceil((gy0 + 0.5) * k - 0.5)), oyb = Math.min(H - 1, Math.ceil((gy1 + 0.5) * k - 0.5) - 1);
+    for (let oy = oya; oy <= oyb; oy++) {
+      const w = (oy + 0.5) / k - 0.5; let y0 = w | 0; if (y0 > gy1 - 1) y0 = gy1 - 1; if (y0 < gy0) y0 = gy0;
+      const fy = w - y0, r0 = y0 * gw, r1 = r0 + gw, lr = (y0 - gy0) * nx - gx0, wy = top - (oy + 0.5) / H * b.h;
+      for (let ox = oxa; ox <= oxb; ox++) {
+        const u = (ox + 0.5) / k - 0.5; let x0 = u | 0; if (x0 > gx1 - 1) x0 = gx1 - 1; if (x0 < gx0) x0 = gx0;
+        const li = lr + x0, la = lab[li], lb = lab[li + 1], lc = lab[li + nx], ld = lab[li + nx + 1], s4 = la + lb + lc + ld;
+        if (s4 === 0 || s4 === 4) continue;
+        const fx = u - x0, pin = inRect(r, b.x + (ox + 0.5) / W * b.w, wy);
+        const v = sameSide(V[r0 + x0], V[r0 + x0 + 1], V[r1 + x0], V[r1 + x0 + 1], la, lb, lc, ld, pin, fx, fy);
+        if (v !== v) continue;
+        let idx = ((v - VT_MIN) * VT_STEP + 0.5) | 0;
+        if (idx < 0) idx = 0; else if (idx >= VT_N) idx = VT_N - 1;
+        let dim = false;
+        if (sameS) dim = v < sens;
+        else if (S) dim = sameSide(S[r0 + x0], S[r0 + x0 + 1], S[r1 + x0], S[r1 + x0 + 1], la, lb, lc, ld, pin, fx, fy) < sens;
+        out[oy * W + ox] = dim ? dimTbl[idx] : colorTbl[idx];
+      }
+    }
+  }
+}
+// The value the heatmap shows at a world point (same interpolation as the image)
+function displayValueAt(wx, wy) {
+  const V = getDisplayGrid(), b = state.heatmapWorldBounds;
+  if (!V || !b) return NaN;
+  const gw = state.heatmapGridW, gh = state.heatmapGridH, cw = b.w / gw, ch = b.h / gh, top = b.y + b.h;
+  let u = (wx - b.x) / cw - 0.5; if (u < 0) u = 0; else if (u > gw - 1) u = gw - 1;
+  let w = (top - wy) / ch - 0.5; if (w < 0) w = 0; else if (w > gh - 1) w = gh - 1;
+  let x0 = u | 0; if (x0 > gw - 2) x0 = gw - 2;
+  let y0 = w | 0; if (y0 > gh - 2) y0 = gh - 2;
+  const fx = u - x0, fy = w - y0, r0 = y0 * gw + x0, r1 = r0 + gw;
+  const a = V[r0], bb = V[r0 + 1], c = V[r1], d = V[r1 + 1];
+  let v = (a + (bb - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+  if (wallAware) {
+    const x1 = b.x + (x0 + 0.5) * cw, y1 = top - (y0 + 0.5) * ch;
+    for (const r of (state.heatmapRects || [])) {
+      const la = inRect(r, x1, y1), lb = inRect(r, x1 + cw, y1), lc = inRect(r, x1, y1 - ch), ld = inRect(r, x1 + cw, y1 - ch), s4 = la + lb + lc + ld;
+      if (s4 === 0 || s4 === 4) continue;
+      const vv = sameSide(a, bb, c, d, la, lb, lc, ld, inRect(r, wx, wy), fx, fy);
+      if (vv === vv) v = vv;
+    }
+  }
+  return v;
 }
 
 // ===== Display: isolines (marching squares on the value grid) =====
@@ -2296,9 +2449,14 @@ function pickOnRay(segs, ox, oy, ang, minT, box) {
 // Isolines are traced on it so that they do not zigzag along the cell staircase of
 // a shadow or reflection boundary. The heatmap itself is never smoothed.
 let smoothSrc = null, smoothOut = null;
-function smoothedGrid(grid, gw, gh) {
+let liveSmoothTmp = null, liveSmoothOut = null;      // reused every live frame
+function smoothedGrid(grid, gw, gh, live) {
   if (smoothSrc === grid && smoothOut) return smoothOut;
-  const tmp = new Float32Array(grid.length), out = new Float32Array(grid.length);
+  let tmp, out;
+  if (live) {
+    if (!liveSmoothTmp || liveSmoothTmp.length !== grid.length) { liveSmoothTmp = new Float32Array(grid.length); liveSmoothOut = new Float32Array(grid.length); }
+    tmp = liveSmoothTmp; out = liveSmoothOut;
+  } else { tmp = new Float32Array(grid.length); out = new Float32Array(grid.length); }
   for (let y = 0; y < gh; y++) {
     const r = y * gw;
     tmp[r] = (3 * grid[r] + grid[r + 1]) / 4; tmp[r + gw - 1] = (3 * grid[r + gw - 1] + grid[r + gw - 2]) / 4;
@@ -2323,7 +2481,8 @@ function smoothedGrid(grid, gw, gh) {
 const ovCanvas = document.createElement('canvas');
 const ovCtx = ovCanvas.getContext('2d');
 let ovMode = 'none';            // 'none' | 'baked' | 'vector'
-let ovSegs = null;              // { thin: [segs per level], cov: segs, gw, gh } for 'vector'
+let ovSegs = null;              // { thin: Float32Array of all levels or null, cov: segs, gw, gh } for 'vector'
+const LIVE_CONTOUR_SEGS = 1500;
 function tracePath(c, segs, kx, ky, ox, oy) {
   c.beginPath();
   for (let i = 0; i < segs.length; i += 4) {
@@ -2338,15 +2497,37 @@ function buildOverlay() {
   const gw = state.heatmapGridW, gh = state.heatmapGridH;
   const live = state.heatmapQuality === 'live';
   let thin = [], levels = [], cov = [];
-  // While a gesture is in progress only the Rx limit line is drawn; the 10 dB
-  // contours come back with the draft pass a moment after the gesture ends.
-  if (d.contours && !live) {
+  if (d.contours) {
     const [lo, hi] = displayRange(), V = getDisplayGrid();
     for (let L = Math.ceil(lo / 10) * 10; L <= hi; L += 10) levels.push(L);
-    thin = marchLevels(smoothedGrid(V, gw, gh), gw, gh, levels, 4);
+    thin = marchLevels(smoothedGrid(V, gw, gh, live), gw, gh, levels, live ? 8 : 4);
   }
   if (d.coverage) cov = marchLevels(g, gw, gh, [d.sens], Infinity)[0];
-  if (live) { if (cov.length) { ovSegs = { cov, gw, gh }; ovMode = 'vector'; } return; }
+  if (live) {
+    // While the scene is being dragged the isolines are traced on the coarse live
+    // grid and stroked straight onto the map: all levels as one path, one stroke,
+    // no casing and no labels. If there are very many segments every other level
+    // is dropped. The labelled, cased version returns with the draft pass.
+    let flat = null;
+    if (thin.length) {
+      let n = 0; for (const a of thin) n += a.length;
+      const skip = n > 4 * LIVE_CONTOUR_SEGS ? 2 : 1;
+      n = 0; for (let i = 0; i < thin.length; i += skip) n += thin[i].length;
+      if (n) { flat = new Float32Array(n); let o = 0; for (let i = 0; i < thin.length; i += skip) { flat.set(thin[i], o); o += thin[i].length; } }
+    }
+    // On phones the thin lines go into the small live image itself (a few tens of
+    // thousands of pixels, painted anyway) and are scaled up with it: soft, but they
+    // cost next to nothing per frame. Elsewhere they are stroked at full resolution.
+    const tl0 = performance.now(), inImage = !!flat && phoneLayout();
+    if (inImage) {
+      const hc = heatLayer.ctx, kk = heatCanvas.width / gw;
+      hc.lineCap = 'butt'; hc.strokeStyle = 'rgba(255,255,255,0.9)'; hc.lineWidth = Math.max(1, kk * 0.3);
+      tracePath(hc, flat, kk, heatCanvas.height / gh, 0, 0); hc.stroke();
+    }
+    dispTiming.liveContour = flat ? { segs: flat.length / 4, where: inImage ? 'image' : 'vector', ms: performance.now() - tl0 } : null;
+    if (cov.length || (flat && !inImage)) { ovSegs = { cov, thin: inImage ? null : flat, gw, gh }; ovMode = 'vector'; }
+    return;
+  }
 
   const s = Math.min(dpr, 2);
   const W = Math.round(Math.max(16, Math.min(2400, b.w * state.zoom)) * s);
@@ -2498,6 +2679,7 @@ function installHeatmap(signalGrid, gridW, gridH, bounds, quality) {
   state.heatmapTx = state.scene ? { x: state.scene.ax, y: state.scene.ay } : { x: state.antennaX, y: state.antennaY };
   state.heatmapMp = modelParams;
   state.heatmapRev = modelRev;
+  state.heatmapRects = wallRects();     // building outlines the grid was computed with (wall-aware interpolation)
   state.heatmapGain = null;
   state.heatmapPartial = 0;
   fill = null;
@@ -2523,7 +2705,7 @@ function installFill(g, gw, gh, bounds) {
     V = excessInto(fillExcess, g, gw, gh, bounds, modelParams, { x: state.antennaX, y: state.antennaY });
   }
   const cov = state.disp.coverage;
-  paintValues(fillLayer, V, (cov && V !== g) ? g : null, cov && V === g, gw, gh, 45000);
+  paintValues(fillLayer, V, (cov && V !== g) ? g : null, cov && V === g, gw, gh, 45000, bounds, wallRects());
   fill = { bounds };
 }
 
@@ -3034,7 +3216,7 @@ function measureOverlays(force) {
   ovRectsT = now;
   const base = mapWrap.getBoundingClientRect();
   ovRects = [];
-  const els = [readoutEl, legendEl, document.getElementById('scaleBar'), profileBox];
+  const els = [readoutEl, legendEl, document.getElementById('scaleBar'), profileBox, bldBar];
   if (!statusBadge.classList.contains('final')) els.push(statusBadge);
   if (!phoneLayout()) els.push(controlPanel);
   for (const el of els) {
@@ -3145,11 +3327,20 @@ function drawHeatmap() {
   ctx.drawImage(state.heatmapImage, sx1, sy1, sx2 - sx1, sy2 - sy1);
   if (ovMode === 'vector' && ovSegs) {
     const kx = (sx2 - sx1) / ovSegs.gw, ky = (sy2 - sy1) / ovSegs.gh;
-    ctx.lineCap = 'round';
-    tracePath(ctx, ovSegs.cov, kx, ky, sx1, sy1);
-    ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 5; ctx.stroke();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.stroke();
-  }
+    const tv0 = performance.now();
+    ctx.lineCap = 'butt';
+    if (ovSegs.thin) {
+      tracePath(ctx, ovSegs.thin, kx, ky, sx1, sy1);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    if (ovSegs.cov.length) {
+      ctx.lineCap = 'round';
+      tracePath(ctx, ovSegs.cov, kx, ky, sx1, sy1);
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.stroke();
+    }
+    dispTiming.liveStroke = { ms: performance.now() - tv0, thinSegs: ovSegs.thin ? ovSegs.thin.length / 4 : 0, covSegs: ovSegs.cov.length / 4 };
+  } else if (dispTiming.liveStroke) dispTiming.liveStroke = null;
 }
 
 function drawBuildings() {
@@ -3181,7 +3372,13 @@ function drawBuildings() {
       const dims = `${b.w.toFixed(0)}x${b.h.toFixed(0)}`;
       const long = dims + ' m' + (a !== 0 ? ` ${(a * 180 / Math.PI).toFixed(0)}\u00B0` : '');
       const label = ctx.measureText(long).width + 8 <= sw ? long : (ctx.measureText(dims).width + 6 <= sw ? dims : '');
-      if (label) haloText(label, 0, 4, '#ffffff', font, 'center');
+      // a building with its own roof height says so
+      const own = typeof b.height === 'number' && b.height > 0 && b.height !== params.buildingHeight_m;
+      const hl = own ? 'h ' + b.height + ' m' : '';
+      const two = hl && sh >= 30 && ctx.measureText(hl).width + 6 <= sw;
+      if (label) haloText(label, 0, two ? -3 : 4, '#ffffff', font, 'center');
+      if (two) haloText(hl, 0, 11, '#ffe08a', font, 'center');
+      else if (hl && !label && ctx.measureText(hl).width + 6 <= sw) haloText(hl, 0, 4, '#ffe08a', font, 'center');
     }
 
     // Resize handles
@@ -3228,6 +3425,8 @@ function drawBuildings() {
   }
 }
 
+// Magenta: unlike red it stays apart from every colour of the maps with any colour vision
+const TX_COLOR = '#e01cff';
 function drawAntenna() {
   const [sx, sy] = worldToScreen(state.antennaX, state.antennaY);
   if (sx < -30 || sy < -30 || sx > viewW + 30 || sy > viewH + 30) return;   // off screen: see drawEdgeChips
@@ -3237,14 +3436,16 @@ function drawAntenna() {
     ctx.strokeStyle = `rgba(255, 255, 255, ${0.75 - i * 0.2})`; ctx.lineWidth = 1.2; ctx.stroke();
   }
   ctx.beginPath(); ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#f33'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = TX_COLOR; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
   haloText('TX', sx, sy - 35, '#ffffff', 'bold 12px Segoe UI, Arial, sans-serif', 'center');
   haloText(`${params.txPower_dBm} dBm`, sx, sy - 22, '#ffffff', '11px Consolas, Menlo, monospace', 'center');
 }
 
 // Lines on the map that belong to the probes: the A to B profile line and, for the
-// active probe, the straight ray from the transmitter when that ray is the
-// strongest path (direct, through a building, or over the rooftops).
+// active probe, the paths the signal takes from the transmitter. The strongest
+// path is drawn bold, the next few faint. Every path type has its own dash
+// pattern (white on a dark casing, so it reads on any heatmap colour and does not
+// depend on colour vision) and small markers where the path touches the scene.
 function dashedLine(x1, y1, x2, y2, dash, color, width) {
   ctx.save();
   ctx.setLineDash(dash); ctx.lineCap = 'butt';
@@ -3253,48 +3454,151 @@ function dashedLine(x1, y1, x2, y2, dash, color, width) {
   ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
   ctx.restore();
 }
-const RAY_DASH = { direct: [], through: [9, 5], rooftop: [2, 5] };
+const RAY_STYLE = {
+  'direct':               { dash: [],                    label: 'direct' },
+  'direct-grazing':       { dash: [],                    label: 'direct, grazing a corner' },
+  'through':              { dash: [10, 5],               label: 'through building' },
+  'rooftop':              { dash: [2, 5],                label: 'over rooftop' },
+  'reflected':            { dash: [12, 4, 2, 4],         label: 'reflected' },
+  'reflected-inside':     { dash: [12, 4, 2, 4],         label: 'reflected indoors' },
+  'diffracted':           { dash: [5, 3],                label: 'diffracted' },
+  'double-diffracted':    { dash: [5, 3, 1, 3],          label: 'diffracted twice' },
+  'reflected-diffracted': { dash: [12, 4, 2, 4, 2, 4],   label: 'reflected, then corner' },
+  'diffracted-reflected': { dash: [12, 4, 2, 4, 2, 4],   label: 'corner, then reflected' },
+};
+function rayLabel(p) {
+  if (p.type === 'reflected' && p.order === 2) return 'reflected twice';
+  return (RAY_STYLE[p.type] || RAY_STYLE.direct).label;
+}
+// Where a straight segment crosses building walls
+function wallCrossings(x1, y1, x2, y2) {
+  const out = [], rx = x2 - x1, ry = y2 - y1;
+  for (const b of state.buildings) {
+    const c = getBuildingCorners(b);
+    for (let i = 0; i < 4; i++) {
+      const ax = c[i][0], ay = c[i][1], sx = c[(i + 1) % 4][0] - ax, sy = c[(i + 1) % 4][1] - ay;
+      const den = rx * sy - ry * sx;
+      if (Math.abs(den) < 1e-12) continue;
+      const t = ((ax - x1) * sy - (ay - y1) * sx) / den, u = ((ax - x1) * ry - (ay - y1) * rx) / den;
+      if (t > 1e-6 && t < 1 - 1e-6 && u >= 0 && u <= 1) out.push({ x: x1 + t * rx, y: y1 + t * ry, kind: 'wall' });
+    }
+  }
+  return out;
+}
+// Markers of a path: specular points, diffraction corners, wall crossings, roof edge.
+// Worked out once per path object (the breakdown is cached while nothing changes).
+const markerCache = new WeakMap();
+function pathMarkers(p) {
+  let m = markerCache.get(p);
+  if (m) return m;
+  m = [];
+  const pts = p.points, n = pts.length, add = (q, kind) => m.push({ x: q[0], y: q[1], kind });
+  switch (p.type) {
+    case 'reflected': case 'reflected-inside': for (let i = 1; i < n - 1; i++) add(pts[i], 'spec'); break;
+    case 'diffracted': case 'double-diffracted': for (let i = 1; i < n - 1; i++) add(pts[i], 'corner'); break;
+    case 'reflected-diffracted': if (n === 4) { add(pts[1], 'spec'); add(pts[2], 'corner'); } else if (n === 3) add(pts[1], 'corner'); break;
+    case 'diffracted-reflected': if (n === 4) { add(pts[1], 'corner'); add(pts[2], 'spec'); } break;
+    case 'direct-grazing': if (p.corner) add(p.corner, 'corner'); break;
+    case 'rooftop': if (p.roofPoint) m.push({ x: p.roofPoint.x, y: p.roofPoint.y, kind: 'roof' }); break;
+    case 'through': for (const w of wallCrossings(pts[0][0], pts[0][1], pts[n - 1][0], pts[n - 1][1])) m.push(w); break;
+  }
+  markerCache.set(p, m);
+  return m;
+}
+function drawMarker(m, dirX, dirY, strong) {
+  const [sx, sy] = worldToScreen(m.x, m.y), r = strong ? 4.5 : 3.2;
+  ctx.beginPath();
+  if (m.kind === 'spec') { ctx.moveTo(sx, sy - r - 1); ctx.lineTo(sx + r + 1, sy); ctx.lineTo(sx, sy + r + 1); ctx.lineTo(sx - r - 1, sy); ctx.closePath(); }
+  else if (m.kind === 'roof') { ctx.moveTo(sx, sy - r - 2); ctx.lineTo(sx + r + 1, sy + r); ctx.lineTo(sx - r - 1, sy + r); ctx.closePath(); }
+  else if (m.kind === 'corner') ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  else {                                           // wall crossing: a short bar across the ray
+    const px = -dirY, py = dirX, h = strong ? 6 : 4.5;
+    ctx.moveTo(sx - px * h, sy - py * h); ctx.lineTo(sx + px * h, sy + py * h);
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = strong ? 5 : 3.6; ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = strong ? 2.2 : 1.4; ctx.stroke();
+    return;
+  }
+  ctx.fillStyle = m.kind === 'corner' ? 'rgba(10,12,18,0.9)' : '#fff'; ctx.fill();
+  ctx.strokeStyle = m.kind === 'corner' ? '#fff' : 'rgba(0,0,0,0.85)'; ctx.lineWidth = m.kind === 'corner' ? (strong ? 2 : 1.4) : 1.2; ctx.stroke();
+}
+let lastRays = [];        // what drawLinks drew in the last frame: [{ type, strong, points, dash, markers }]
+function drawRay(p, strong) {
+  const st = RAY_STYLE[p.type] || RAY_STYLE.direct, pts = p.points, n = pts.length;
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) { const [sx, sy] = worldToScreen(pts[i][0], pts[i][1]); if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = strong ? 'rgba(0,0,0,0.7)' : 'rgba(0,0,0,0.42)'; ctx.lineWidth = strong ? 5.2 : 2.8; ctx.stroke();
+  ctx.setLineDash(st.dash);
+  ctx.strokeStyle = strong ? '#ffffff' : 'rgba(255,255,255,0.78)'; ctx.lineWidth = strong ? 2.4 : 1.1; ctx.stroke();
+  ctx.setLineDash([]);
+  const mk = pathMarkers(p);
+  if (mk.length) {
+    let dx = pts[n - 1][0] - pts[0][0], dy = -(pts[n - 1][1] - pts[0][1]); const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    for (const m of mk) drawMarker(m, dx, dy, strong);
+  }
+  ctx.restore();
+  lastRays.push({ type: p.type, strong, points: pts, dash: st.dash, markers: mk });
+}
+const FAINT_RAYS = 3, FAINT_MIN_SHARE = 0.01;
 function drawLinks() {
   if (state.disp.profile && state.probes.length >= 2) {
     const [x1, y1] = worldToScreen(state.probes[0].x, state.probes[0].y);
     const [x2, y2] = worldToScreen(state.probes[1].x, state.probes[1].y);
     dashedLine(x1, y1, x2, y2, [4, 4], '#8cf', 2);
   }
+  if (lastRays.length) lastRays = [];
   const p = state.probe, bd = probeBd[state.activeProbe];
-  if (p && bd && RAY_DASH[bd.dominant]) {
-    const [x1, y1] = worldToScreen(state.antennaX, state.antennaY);
-    const [x2, y2] = worldToScreen(p.x, p.y);
-    dashedLine(x1, y1, x2, y2, RAY_DASH[bd.dominant], '#ffffff', 1.5);
-  }
+  if (!p || !bd || !bd.paths || !bd.paths.length) return;
+  for (let i = Math.min(bd.paths.length - 1, FAINT_RAYS); i >= 1; i--) if (bd.paths[i].share >= FAINT_MIN_SHARE) drawRay(bd.paths[i], false);
+  drawRay(bd.paths[0], true);
 }
 
-// A small arrow at the edge of the map pointing at something that is off screen
-function edgeChip(sx, sy, label, color) {
-  if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) return;
-  const cx = viewW / 2, cy = viewH / 2, dx = sx - cx, dy = sy - cy, m = 22;
-  const k = Math.min((cx - m) / Math.max(1e-6, Math.abs(dx)), (cy - m) / Math.max(1e-6, Math.abs(dy)));
-  const ex = cx + dx * k, ey = cy + dy * k, ang = Math.atan2(dy, dx);
+// The part of the map that is not hidden behind the control panel (desktop)
+function mapVisibleRect() {
+  let L = 0;
+  if (!phoneLayout()) { const r = overlayRect(controlPanel); if (r && r.h > 80) L = Math.min(viewW * 0.6, r.x + r.w + 4); }
+  return [L, 0, viewW, viewH];
+}
+// A small arrow at the edge of the visible map pointing at something that is off
+// screen or hidden behind the control panel. It is never placed under an overlay.
+let lastChips = [];
+function edgeChip(sx, sy, label, color, vr) {
+  const L = vr[0], T = vr[1], R = vr[2], B = vr[3];
+  if (sx >= L && sx <= R && sy >= T && sy <= B) return;
+  const cx = (L + R) / 2, cy = (T + B) / 2, dx = sx - cx, dy = sy - cy, m = 22;
+  const k = Math.min((R - cx - m) / Math.max(1e-6, Math.abs(dx)), (B - cy - m) / Math.max(1e-6, Math.abs(dy)));
+  let ex = cx + dx * k, ey = cy + dy * k;
+  const ang = Math.atan2(dy, dx), ca = Math.cos(ang), sa = Math.sin(ang);
+  for (let i = 0; i < 40 && underOverlay(ex, ey, 12); i++) { ex -= ca * 8; ey -= sa * 8; }
+  // keep two arrows that point the same way apart: slide this one along the edge
+  for (const q of lastChips) if (Math.hypot(q.x - ex, q.y - ey) < 20) { if (Math.abs(ca) > Math.abs(sa)) ey = q.y + (ey >= q.y ? 22 : -22); else ex = q.x + (ex >= q.x ? 22 : -22); }
+  ex = Math.max(L + 14, Math.min(R - 14, ex)); ey = Math.max(T + 14, Math.min(B - 14, ey));
   ctx.save();
   ctx.translate(ex, ey); ctx.rotate(ang);
   ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-4, -8); ctx.lineTo(-4, 8); ctx.closePath();
-  ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.strokeStyle = 'rgba(0,0,0,0.9)'; ctx.lineWidth = 1.2; ctx.stroke();
   ctx.restore();
   const font = 'bold 11px Consolas, Menlo, monospace';
   ctx.font = font;
   const tw = ctx.measureText(label).width;
-  const lx = Math.max(tw / 2 + 4, Math.min(viewW - tw / 2 - 4, ex - Math.cos(ang) * (tw / 2 + 12)));
-  const ly = Math.max(14, Math.min(viewH - 6, ey - Math.sin(ang) * 20 + 4));
+  const lx = Math.max(L + tw / 2 + 4, Math.min(R - tw / 2 - 4, ex - ca * (tw / 2 + 12)));
+  const ly = Math.max(T + 14, Math.min(B - 6, ey - sa * 20 + 4));
   haloText(label, lx, ly, '#ffffff', font, 'center');
+  lastChips.push({ x: ex, y: ey, label, labelX: lx, labelY: ly, labelW: tw });
 }
 function fmtDist(d) { return d < 10 ? d.toFixed(1) : d < 1000 ? String(Math.round(d)) : (d / 1000).toFixed(2) + 'k'; }
 function drawEdgeChips() {
-  const [cwx, cwy] = screenToWorld(viewW / 2, viewH / 2);
+  if (lastChips.length) lastChips = [];
+  const vr = mapVisibleRect();
+  const [cwx, cwy] = screenToWorld((vr[0] + vr[2]) / 2, (vr[1] + vr[3]) / 2);
   const [ax, ay] = worldToScreen(state.antennaX, state.antennaY);
-  edgeChip(ax, ay, 'TX ' + fmtDist(Math.hypot(state.antennaX - cwx, state.antennaY - cwy)) + ' m', '#f33');
+  edgeChip(ax, ay, 'TX ' + fmtDist(Math.hypot(state.antennaX - cwx, state.antennaY - cwy)) + ' m', TX_COLOR, vr);
   for (let i = 0; i < state.probes.length; i++) {
     const [sx, sy] = worldToScreen(state.probes[i].x, state.probes[i].y);
     const bd = probeBd[i];
-    edgeChip(sx, sy, PROBE_LETTERS[i] + (bd ? ' ' + roundDb(bd.total_dBm) + ' dBm' : ''), '#8cf');
+    edgeChip(sx, sy, PROBE_LETTERS[i] + (bd ? ' ' + roundDb(bd.total_dBm) + ' dBm' : ''), '#8cf', vr);
   }
 }
 
@@ -3527,6 +3831,8 @@ function updateReadout() {
   let comp = '';
   for (const k of COMPONENT_NAMES) if (bd.components[k] !== null && bd.components[k] > FLOOR_DBM) comp += (comp ? ', ' : '') + PATH_SHORT[k] + ' ' + roundDb(bd.components[k]);
   setText(rdComp, comp ? ' (' + comp + ' dBm)' : '');
+  const tip = 'Free space ' + roundDb(bd.freeSpace_dBm) + ' dBm' + (comp ? '; ' + comp + ' dBm' : '');
+  if (readoutEl.title !== tip) readoutEl.title = tip;
   setLegendCaret(state.disp.mode === 'excess' ? bd.excessLoss_dB : bd.total_dBm);
 }
 
@@ -3601,7 +3907,7 @@ function updateProbePanel() {
   $('btnProfile').disabled = state.probes.length < 2;
   $('btnProfile').classList.toggle('active', !!state.disp.profile);
   if (!state.probes.length) {
-    tb.innerHTML = '';
+    tb.innerHTML = ''; $('pathKey').innerHTML = ''; $('pathKeyNote').hidden = true;
     det.textContent = 'No probe yet. ' + (coarseInput ? 'Tap' : 'Click') + ' an empty spot on the map to drop probe A.';
     return;
   }
@@ -3615,13 +3921,27 @@ function updateProbePanel() {
       roundDb(bd.total_dBm) + '</td><td class="' + marginClass(m) + '">' + signed(m) + ' dB</td><td>' + roundDb(bd.excessLoss_dB) + ' dB</td></tr>';
   }
   tb.innerHTML = html;
+  const key = $('pathKey'), note = $('pathKeyNote');
   if (active) {
-    let t = '<b>' + PROBE_LETTERS[state.activeProbe] + '</b>: strongest path is <b>' + (PATH_LABELS[active.dominant] || 'none') + '</b>' + (active.indoors ? ' (probe is indoors)' : '') + '. ';
+    const p = state.probes[state.activeProbe];
+    let t = '<b>' + PROBE_LETTERS[state.activeProbe] + '</b>: x ' + (p.x - state.antennaX).toFixed(1) + ', y ' + (p.y - state.antennaY).toFixed(1) + ' m from TX' +
+      (active.indoors ? ', indoors' : '') + '. Free space at this distance: ' + roundDb(active.freeSpace_dBm) + ' dBm.';
     const parts = [];
-    for (const k of COMPONENT_NAMES) parts.push(PATH_LABELS[k] + ' ' + (active.components[k] !== null && active.components[k] > FLOOR_DBM ? roundDb(active.components[k]) + ' dBm' : 'none'));
-    t += parts.join(', ') + '. Free space at this distance: ' + roundDb(active.freeSpace_dBm) + ' dBm.';
+    for (const k of COMPONENT_NAMES) if (active.components[k] !== null && active.components[k] > FLOOR_DBM) parts.push(PATH_LABELS[k] + ' ' + roundDb(active.components[k]));
+    if (parts.length) t += ' By kind (dBm): ' + parts.join(', ') + '.';
     det.innerHTML = t;
-  } else det.textContent = '';
+    // Key to the lines on the map: the strongest paths at the active probe
+    let rows = '';
+    for (const q of active.paths) {
+      const st = RAY_STYLE[q.type] || RAY_STYLE.direct;
+      const sh = q.share >= 0.995 ? '100%' : q.share < 0.01 ? '&lt;1%' : Math.round(q.share * 100) + '%';
+      rows += '<tr data-type="' + q.type + '"><td><svg width="34" height="10" viewBox="0 0 34 10" aria-hidden="true"><line x1="1" y1="5" x2="33" y2="5" stroke="#fff" stroke-width="2"' +
+        (st.dash.length ? ' stroke-dasharray="' + st.dash.join(' ') + '"' : '') + '/></svg></td><td>' + rayLabel(q) + '</td><td>' +
+        (q.level_dBm === null ? '' : roundDb(q.level_dBm) + ' dBm') + '</td><td>' + sh + '</td></tr>';
+    }
+    if (active.pathCount > active.paths.length) rows += '<tr><td></td><td colspan="3">and ' + (active.pathCount - active.paths.length) + ' weaker</td></tr>';
+    key.innerHTML = rows; note.hidden = !rows;
+  } else { det.textContent = ''; key.innerHTML = ''; note.hidden = true; }
 }
 
 // ===== A to B profile =====
@@ -3697,6 +4017,7 @@ function updateUI() {
   btnAdd.classList.toggle('active', !!state.adding);
   const hint = state.adding ? (coarseInput ? 'Tap the map to place the building' : 'Click the map to place the building') : '';
   if (rdHint.textContent !== hint) { rdHint.textContent = hint; rdHint.classList.toggle('show', !!hint); }
+  syncBldBar();
 }
 
 function deleteSelected() {
@@ -4096,7 +4417,7 @@ document.addEventListener('keydown', (e) => {
 // ===== UI Controls =====
 // Every model control carries data-param="<key of params>". Sliders and selects
 // write through setParam; syncParamControls mirrors params back into the controls.
-const PARAM_UNITS = { txPower_dBm: ' dBm', txGain_dBi: ' dBi', rxGain_dBi: ' dBi', txHeight_m: ' m', rxHeight_m: ' m', buildingHeight_m: ' m' };
+const PARAM_UNITS = { txPower_dBm: ' dBm', txGain_dBi: ' dBi', rxGain_dBi: ' dBi', txHeight_m: ' m', rxHeight_m: ' m', buildingHeight_m: ' m', indoorLoss_dBpm: ' dB/m' };
 const paramControls = Array.from(document.querySelectorAll('[data-param]'));
 function syncParamControls() {
   for (const el of paramControls) {
@@ -4110,6 +4431,8 @@ function syncParamControls() {
   if (eirp) eirp.textContent = (params.txPower_dBm + params.txGain_dBi) + ' dBm';
   const el = document.getElementById('entryLossVal');
   if (el) el.textContent = isFinite(modelParams.entryLoss_dB) ? modelParams.entryLoss_dB.toFixed(1) + ' dB per wall' : 'no signal passes';
+  setText($('wallThickVal'), params.wallThickness_m > 0 ? (+params.wallThickness_m).toFixed(2) + ' m' : 'auto');
+  setText($('wallThickUse'), (+modelParams.wallThickness_m).toFixed(3).replace(/0$/, '') + ' m');
 }
 for (const el of paramControls) {
   const key = el.dataset.param;
@@ -4149,8 +4472,45 @@ function syncRangeControls() {
   // whichever thumb is at the far end must stay reachable when both meet there
   sigMinSlider.style.zIndex = lo > mn + span / 2 ? 3 : 2; sigMaxSlider.style.zIndex = lo > mn + span / 2 ? 2 : 3;
 }
+// keyboard and scripted changes still go through the two native sliders
 sigMinSlider.addEventListener('input', () => setDisplayRange(parseInt(sigMinSlider.value), displayRange()[1], 'min'));
 sigMaxSlider.addEventListener('input', () => setDisplayRange(displayRange()[0], parseInt(sigMaxSlider.value), 'max'));
+// Pointer input is handled here, for mouse and touch alike: a press anywhere on
+// the track takes the nearer thumb (the one on the pointer's side when they are
+// equally near), moves it there and drags it. The thumbs themselves take no
+// pointer events, so it does not matter which one is on top where they overlap.
+const dualEl = document.querySelector('.dual');
+let dualDrag = null;
+function dualRawAt(clientX) {
+  const r = dualEl.getBoundingClientRect(), T = phoneLayout() ? 30 : 22, [mn, mx] = RANGE_LIMITS[state.disp.mode];
+  let f = (clientX - r.left - T / 2) / Math.max(1, r.width - T); if (f < 0) f = 0; else if (f > 1) f = 1;
+  return mn + f * (mx - mn);
+}
+function dualApply(which, raw) {
+  const v = Math.round(raw / 5) * 5, [lo, hi] = displayRange();
+  if (which === 'min') { if (v !== lo) setDisplayRange(v, hi, 'min'); }
+  else if (v !== hi) setDisplayRange(lo, v, 'max');
+}
+dualEl.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const raw = dualRawAt(e.clientX), [lo, hi] = displayRange();
+  const which = Math.abs(raw - lo) < Math.abs(raw - hi) ? 'min' : Math.abs(raw - lo) > Math.abs(raw - hi) ? 'max' : (raw < (lo + hi) / 2 ? 'min' : 'max');
+  // A press on the thumb itself keeps hold of it where it was grabbed (no jump);
+  // a press elsewhere on the track brings the thumb to the pointer.
+  const r = dualEl.getBoundingClientRect(), T = phoneLayout() ? 30 : 22, [mn, mx] = RANGE_LIMITS[state.disp.mode];
+  const tv = which === 'min' ? lo : hi, tx = r.left + T / 2 + (tv - mn) / (mx - mn) * (r.width - T);
+  const onThumb = Math.abs(e.clientX - tx) <= T / 2;
+  dualDrag = { id: e.pointerId, which, off: onThumb ? tv - raw : 0 };
+  try { dualEl.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ }
+  (which === 'min' ? sigMinSlider : sigMaxSlider).focus({ preventScroll: true });
+  if (e.cancelable) e.preventDefault();
+  if (!onThumb) dualApply(which, raw);
+});
+dualEl.addEventListener('pointermove', (e) => { if (dualDrag && dualDrag.id === e.pointerId) dualApply(dualDrag.which, dualRawAt(e.clientX) + dualDrag.off); });
+const dualEnd = (e) => { if (dualDrag && dualDrag.id === e.pointerId) { dualDrag = null; try { dualEl.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ } } };
+dualEl.addEventListener('pointerup', dualEnd);
+dualEl.addEventListener('pointercancel', dualEnd);
+
 
 // Auto range: 2nd to 98th percentile of what is on screen, rounded outwards to 5 dB.
 // Applied once per press so colours do not pump while panning.
@@ -4204,8 +4564,24 @@ $('btnMinPanel').addEventListener('click', (e) => {
   e.currentTarget.setAttribute('aria-expanded', min ? 'false' : 'true');
   ovRectsT = -1e9; requestRender();
 });
+// ----- roof height of the selected building -----
+// The bar sits on the map (not in the panel) so that selecting a building never
+// changes the size of the map. It shows the building's own height, or the default.
+const bldBar = $('bldBar'), bldH = $('bldHeight'), bldHVal = $('bldHeightVal'), bldDef = $('bldHeightDefault');
+function syncBldBar() {
+  const b = state.buildings[state.selectedBuilding], show = !!b;
+  if (bldBar.hidden === show) { bldBar.hidden = !show; ovRectsT = -1e9; }
+  if (!show) return;
+  const own = typeof b.height === 'number' && b.height > 0, h = own ? b.height : params.buildingHeight_m;
+  if (String(bldH.value) !== String(h)) bldH.value = h;
+  setText(bldHVal, h + ' m');
+  if (bldDef.disabled !== !own) bldDef.disabled = !own;
+}
+bldH.addEventListener('input', () => { if (state.selectedBuilding >= 0) { setBuildingHeight(state.selectedBuilding, parseFloat(bldH.value)); requestRender(); } });
+bldH.addEventListener('change', () => { if (liveRequested || settleTimer !== null) scheduleCompute('draft'); });
+bldDef.addEventListener('click', () => { if (state.selectedBuilding >= 0) { setBuildingHeight(state.selectedBuilding, null); if (liveRequested || settleTimer !== null) scheduleCompute('draft'); requestRender(); } });
 // The legend switches between horizontal and vertical with the layout
-const onLayoutChange = () => { drawLegend(); if (profile) drawProfile(); ovRectsT = -1e9; requestRender(); };
+const onLayoutChange = () => { drawLegend(); if (profile) drawProfile(); syncRangeControls(); ovRectsT = -1e9; requestRender(); };
 if (PHONE_MQ.addEventListener) PHONE_MQ.addEventListener('change', onLayoutChange); else if (PHONE_MQ.addListener) PHONE_MQ.addListener(onLayoutChange);
 
 // Model notes
@@ -4263,6 +4639,9 @@ window._simView = {
   profile: () => profile, lastReadout: () => lastReadout, legendGeom: () => legendGeom,
   heatCanvas, overlayCanvas: ovCanvas, overlayValid: () => ovMode !== 'none', overlayMode: () => ovMode, overlayRects: () => ovRects,
   valueColorCss, freeSpace_dBm, timing: dispTiming,
+  // round 2: rays, edge arrows, wall-aware interpolation, per-building height bar
+  rays: () => lastRays, chips: () => lastChips, visibleRect: mapVisibleRect, rayStyles: RAY_STYLE, pathMarkers,
+  displayValueAt, setWallAware: (on) => { wallAware = !!on; refreshDisplay(); }, wallAware: () => wallAware,
   // how the passes are computed: { mode: 'worker' | 'main', workers, busy, why }
   computeInfo: () => ({ mode: pool.ok ? 'worker' : 'main', workers: pool.workers.length, busy: state.computeState ? pool.workers.filter((w) => w.next < w.end).length : 0,
                         proven: pool.proven, why: pool.why, generation: passGen, modelRev, fill: !!fill, interacting: interacting() }),
