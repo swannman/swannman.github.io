@@ -5,12 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Paper airplane wind tunnel</title>
 <meta name="description" content="An interactive wind tunnel for paper airplanes: choose the paper, fold, wing tips and angle of attack, then watch a live fluid simulation and read lift, drag, stability and glide.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout idea: an instrument bench. A dark test-section window on the left, the build controls on the right, readouts set like gauge plates. */
 :root{--bg:#eceff2;--panel:#fff;--ink:#15222c;--muted:#566774;--line:#d2d9df;--accent:#cf4f17;--lift:#0c8273;--bad:#b3261e;--tunnel:#0d1922;
- --display:"Barlow Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif}
+ --display:"Avenir Next Condensed","Arial Narrow","Helvetica Neue",system-ui,sans-serif;--body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0a1319;--panel:#121e28;--ink:#e5ecf1;--muted:#93a4b1;--line:#25353f;--accent:#f07a3c;--lift:#41c4b0;--bad:#ff8a80;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#0a1319;--panel:#121e28;--ink:#e5ecf1;--muted:#93a4b1;--line:#25353f;--accent:#f07a3c;--lift:#41c4b0;--bad:#ff8a80;color-scheme:dark}
 *{box-sizing:border-box}
@@ -1184,7 +1182,7 @@ function drawSlice(now) {
     ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.beginPath();
     for (const sg of slice.segs) { const p = P(sg[0]), q = P(sg[1]); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); } ctx.stroke();
   }
-  const text = (t, x, y, align) => { ctx.font = `600 ${fs}px "IBM Plex Sans",sans-serif`; ctx.textAlign = align; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#0d1922'; ctx.strokeText(t, x, y); ctx.fillStyle = '#f4f7f9'; ctx.fillText(t, x, y); };
+  const text = (t, x, y, align) => { ctx.font = `600 ${fs}px system-ui,-apple-system,sans-serif`; ctx.textAlign = align; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#0d1922'; ctx.strokeText(t, x, y); ctx.fillStyle = '#f4f7f9'; ctx.fillText(t, x, y); };
   const ay = oy + GY * k - 12 * dpr, ax = ox + 10 * dpr;
   ctx.strokeStyle = ctx.fillStyle = '#f4f7f9'; ctx.lineWidth = 1.6 * dpr; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + 26 * dpr, ay); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(ax + 32 * dpr, ay); ctx.lineTo(ax + 24 * dpr, ay - 4 * dpr); ctx.lineTo(ax + 24 * dpr, ay + 4 * dpr); ctx.closePath(); ctx.fill();
@@ -1291,7 +1289,7 @@ function overlay(ctx, projD, W, H, lw, dpr, zf, ca, sa) {
     const ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L, h = Math.min(10 * lw, L * 0.5);
     ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = 2.2 * lw; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0] - ux * h * 0.8, q[1] - uy * h * 0.8); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(q[0] - ux * h - uy * h * 0.45, q[1] - uy * h + ux * h * 0.45); ctx.lineTo(q[0] - ux * h + uy * h * 0.45, q[1] - uy * h - ux * h * 0.45); ctx.closePath(); ctx.fill();
-    ctx.font = `600 ${fs}px "IBM Plex Sans",sans-serif`; const tx = Math.max(4, Math.min(W - ctx.measureText(label).width - 4, q[0] + 6 * dpr + ux * 6 * dpr)), ty = Math.max(fs, Math.min(H - 4, q[1] + uy * 12 * dpr + 4 * dpr));
+    ctx.font = `600 ${fs}px system-ui,-apple-system,sans-serif`; const tx = Math.max(4, Math.min(W - ctx.measureText(label).width - 4, q[0] + 6 * dpr + ux * 6 * dpr)), ty = Math.max(fs, Math.min(H - 4, q[1] + uy * 12 * dpr + 4 * dpr));
     ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#0d1922'; ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty);
   };
   const cgT = tun(g.cg), cpT = tun([res.xcp == null ? g.cg[0] : res.xcp, 0, 0]);
@@ -1398,7 +1396,7 @@ function chart(cv, series, o) {
   fit(cv); const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, d = W / 300;
   const m = { l: 34 * d, r: (o.right ? 30 : 10) * d, t: 10 * d, b: 24 * d }, pw = W - m.l - m.r, phh = H - m.t - m.b;
   const X = a => m.l + (a + 10) / 40 * pw, ink = css('--ink'), mut = css('--muted'), line = css('--line');
-  ctx.clearRect(0, 0, W, H); ctx.font = `${10.5 * d}px "IBM Plex Sans",sans-serif`; ctx.lineWidth = d;
+  ctx.clearRect(0, 0, W, H); ctx.font = `${10.5 * d}px system-ui,-apple-system,sans-serif`; ctx.lineWidth = d;
   const Y = (v, ax) => m.t + (1 - (v - ax[0]) / (ax[1] - ax[0])) * phh;
   ctx.strokeStyle = line; ctx.fillStyle = mut; ctx.textAlign = 'center';
   for (let a = -10; a <= 30; a += 10) { ctx.beginPath(); ctx.moveTo(X(a), m.t); ctx.lineTo(X(a), m.t + phh); ctx.stroke(); ctx.fillText(a + '°', X(a), H - 8 * d); }
@@ -1440,7 +1438,7 @@ function drawPlan() {
   ctx.setLineDash([]);
   if (st.tab !== 0) { ctx.strokeStyle = acc; ctx.lineWidth = 2.5 * d; for (const s of lat.strips) { if (s.winglet) continue; for (const sgn of [1, -1]) { const a = P(lat.E[s.j].te[0], sgn * lat.E[s.j].n), b = P(lat.E[s.j + 1].te[0], sgn * lat.E[s.j + 1].n); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); } } }
   if (g.pod) { ctx.strokeStyle = acc; ctx.lineWidth = 1.5 * d; for (const sgn of [1, -1]) { const a = P(g.pod.x0, sgn > 0 ? 0 : -g.pod.d), b = P(g.pod.x1, sgn > 0 ? g.pod.d : 0); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); } }
-  ctx.font = `600 ${11 * d}px "IBM Plex Sans",sans-serif`; ctx.textAlign = 'left';
+  ctx.font = `600 ${11 * d}px system-ui,-apple-system,sans-serif`; ctx.textAlign = 'left';
   const mark = (x, col, label, side) => {
     const p = P(x, 0); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.5 * d;
     ctx.beginPath(); ctx.moveTo(8 * d, p[1]); ctx.lineTo(W - 8 * d, p[1]); ctx.stroke(); ctx.beginPath(); ctx.arc(p[0], p[1], 4 * d, 0, 7); ctx.fill();
